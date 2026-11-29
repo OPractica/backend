@@ -175,3 +175,17 @@ def test_voice_processing_propagates_errors(
         )
 
     fake_transcription.assert_called_once()
+
+
+def test_context_language_is_passed_to_transcription(monkeypatch, tmp_path):
+    audio_path = tmp_path / "sample.webm"
+    fake_transcription = MagicMock(
+        return_value=TranscriptionResult(text="Ketchup", language="en")
+    )
+    monkeypatch.setattr(process, "transcribe_audio_with_language", fake_transcription)
+
+    process.process_voice_preferences(audio_path, "auto", context_language="ru")
+
+    fake_transcription.assert_called_once_with(
+        audio_path, "auto", context_language="ru"
+    )

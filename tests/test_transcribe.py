@@ -264,3 +264,124 @@ def test_empty_verbose_transcription(tmp_path, fake_groq):
 
     with pytest.raises(ValueError, match="Transcription is empty"):
         transcribe.transcribe_audio_with_language(audio)
+
+
+# --- vocabulary prompt and speech quality ---
+
+
+def segment(no_speech_prob=0.05, avg_logprob=-0.3):
+    return {"no_speech_prob": no_speech_prob, "avg_logprob": avg_logprob}
+
+
+def test_no_context_means_no_prompt(tmp_path, fake_groq):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text="Hello there", language="english"
+    )
+
+    transcribe.transcribe_audio_with_language(audio)
+
+    options = client.audio.transcriptions.create.call_args.kwargs
+    assert "prompt" not in options
+
+
+def test_unsupported_context_language(tmp_path, fake_groq):
+    _, constructor = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+
+    with pytest.raises(ValueError, match="context"):
+        transcribe.transcribe_audio_with_language(audio, context_language="fr")
+
+    constructor.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Продолжение следует...",
+        "Субтитры сделал DimaTorzok",
+        "Thanks for watching!",
+        "...",
+        "Să ne vedem la următoarea mea rețetă.",
+        "Nu uitați să vă abonați!",
+        "See you in the next video.",
+        "До встречи в следующем видео!",
+    ],
+)
+def test_hallucinations_on_noise_are_rejected(tmp_path, fake_groq, text):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text=text, language="russian", segments=[segment()]
+    )
+
+    with pytest.raises(ValueError):
+        transcribe.transcribe_audio_with_language(audio)
+
+
+def test_unsure_segments_are_rejected(tmp_path, fake_groq):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text="мм да",
+        language="russian",
+        segments=[segment(no_speech_prob=0.9, avg_logprob=-1.5)],
+    )
+
+    with pytest.raises(ValueError, match="confident"):
+        transcribe.transcribe_audio_with_language(audio)
+
+
+def test_one_clear_segment_is_enough(tmp_path, fake_groq):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text="Забронируй Ketchup на среду",
+        language="russian",
+        segments=[
+            segment(),
+            SimpleNamespace(no_speech_prob=0.9, avg_logprob=-1.5),
+        ],
+    )
+
+    result = transcribe.transcribe_audio_with_language(audio)
+
+    assert result.text == "Забронируй Ketchup на среду"
+    assert result.language == "ru"
+
+
+def test_unsupported_language_without_context_is_rejected(tmp_path, fake_groq):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text="Буне зиуа", language="ukrainian", segments=[segment()]
+    )
+
+    with pytest.raises(ValueError, match="Unsupported detected language"):
+        transcribe.transcribe_audio_with_language(audio)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Pe mâine, vreau un loc lângă fereastră",
+        "Mulțumesc, rezervă sala Chili",
+        "See you tomorrow, book me a seat",
+    ],
+)
+def test_normal_phrases_are_not_hallucinations(tmp_path, fake_groq, text):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text=text, language="romanian", segments=[segment()]
+    )
+
+    assert transcribe.transcribe_audio_with_language(audio).text == text

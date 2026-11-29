@@ -177,6 +177,48 @@ async def test_voice_supports_explicit_language(
 
 
 @pytest.mark.anyio
+async def test_voice_passes_dialog_language_as_context(
+    authenticated_client,
+    voice_storage_dir,
+    monkeypatch,
+):
+    client, _ = authenticated_client
+    calls = []
+
+    def process(file_path, language, context_language=None):
+        calls.append((language, context_language))
+        return {**TRANSCRIPTION_RESULT, "transcription": "Ketchup"}
+
+    monkeypatch.setattr(voice_api, "process_voice_preferences", process)
+
+    response = await client.post(
+        VOICE_URL,
+        files=make_audio(),
+        data={"context_language": "ru"},
+    )
+
+    assert response.status_code == 201
+    assert calls == [("auto", "ru")]
+
+
+@pytest.mark.anyio
+async def test_voice_rejects_unknown_context_language(
+    authenticated_client,
+    voice_storage_dir,
+    mock_transcription,
+):
+    client, _ = authenticated_client
+
+    response = await client.post(
+        VOICE_URL,
+        files=make_audio(),
+        data={"context_language": "de"},
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("filename", "content"),
     [
