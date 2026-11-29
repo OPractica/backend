@@ -1,4 +1,3 @@
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,9 +6,8 @@ from groq import Groq
 
 from app.core.config import settings
 
-# whisper-large-v3 makes clearly fewer mistakes in Romanian and Russian than the
-# "turbo" version; on Groq it is still fast. WHISPER_MODEL can switch it back.
-WHISPER_MODEL = os.environ.get("WHISPER_MODEL", "whisper-large-v3")
+# The model is set in app/core/config.py (WHISPER_MODEL in .env), like the other settings
+WHISPER_MODEL = settings.whisper_model
 SUPPORTED_LANGUAGES = {"ru", "ro", "en"}
 
 LANGUAGE_ALIASES = {
