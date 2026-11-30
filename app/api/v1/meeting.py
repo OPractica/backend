@@ -146,3 +146,47 @@ async def cancel_my_room_booking(
     except BookingError as err:
         raise APIError(404, str(err), err.code) from None
     return booking
+
+
+@router.post(
+    "/bookings/{booking_id}/check-in",
+    response_model=MeetingRoomBookingResponse,
+    summary="Check in to my meeting room booking",
+    description=(
+        "Confirms that you are in the room. Available from 5 minutes before the "
+        "start. A booking nobody checks in to within the check-in window is cancelled."
+    ),
+    responses={
+        404: error_response(
+            "The booking does not exist, is someone else's",
+            "Бронь 7 не найдена.",
+            "booking_not_found",
+        ),
+        409: error_response(
+            "The booking is cancelled, already checked in or its check-in window "
+            "has expired",
+            "Время регистрации истекло (10 мин.), бронь 7 отменена.",
+            "checkin_window_expired",
+        ),
+        422: error_response(
+            "Check-in is not available yet",
+            "Регистрация на переговорную пока недоступна.",
+            "checkin_not_available_yet",
+        ),
+        **AUTH_RESPONSES,
+    },
+)
+async def check_in_my_room_booking(
+    booking_id: int, session: SessionDep, user: CurrentUser
+):
+    try:
+        booking = await meeting_room.check_in_room_booking(session, user.id, booking_id)
+        await session.commit()
+    except BookingRuleError as err:
+        raise APIError(422, str(err), err.code) from None
+    except BookingError as err:
+        # An expired booking is cancelled before the error, keep that change
+        await session.commit()
+        status_code = 404 if err.code == "booking_not_found" else 409
+        raise APIError(status_code, str(err), err.code) from None
+    return booking
