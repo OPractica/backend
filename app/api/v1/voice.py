@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from contextlib import suppress
-from functools import partial
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -70,15 +69,6 @@ async def transcribe_voice(
     current_user: CurrentUser,
     session: SessionDep,
     language: Annotated[Language, Form()] = "auto",
-    context_language: Annotated[
-        Literal["ru", "ro", "en"] | None,
-        Form(
-            description=(
-                "Language of the dialog so far. It does not force the speech "
-                "language; it gives Whisper the office vocabulary in that language."
-            )
-        ),
-    ] = None,
 ) -> VoiceTranscriptionResponse:
     """Process audio without triggering any booking actions."""
 
@@ -103,14 +93,9 @@ async def transcribe_voice(
                 "invalid_audio",
             ) from None
 
-        worker = (
-            process_voice_preferences
-            if context_language is None
-            else partial(process_voice_preferences, context_language=context_language)
-        )
         processing_task = asyncio.create_task(
             asyncio.to_thread(
-                worker,
+                process_voice_preferences,
                 audio_path,
                 language,
             )
