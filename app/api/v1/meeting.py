@@ -1,13 +1,15 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, BackgroundTasks, Query, status
 
 from app.api.deps import CurrentUser
 from app.api.errors import APIError
 from app.api.openapi import AUTH_RESPONSES, error_response
+from app.api.v1.bookings import _send_booking_mail
 from app.api.v1.seats import _with_office_tz
 from app.core.db import SessionDep
+from app.models.database import MeetingRoom
 from app.schemas.schemas import (
     MeetingRoomBookingCreate,
     MeetingRoomBookingResponse,
@@ -15,6 +17,10 @@ from app.schemas.schemas import (
 )
 from app.services import meeting_room
 from app.services.booking import BookingError, BookingRuleError
+from app.services.email_templates import (
+    booking_cancelled_html,
+    booking_confirmed_html,
+)
 
 router = APIRouter(prefix="/meeting", tags=["meeting rooms"])
 
@@ -96,7 +102,10 @@ async def read_busy_rooms(
     },
 )
 async def book_room(
-    booking_in: MeetingRoomBookingCreate, session: SessionDep, user: CurrentUser
+    booking_in: MeetingRoomBookingCreate,
+    session: SessionDep,
+    user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
     try:
         booking = await meeting_room.create_room_booking(
@@ -111,6 +120,11 @@ async def book_room(
         raise APIError(422, str(err), err.code) from None
     except BookingError as err:
         raise APIError(409, str(err), err.code) from None
+
+    room = await session.get(MeetingRoom, booking.room_id)
+    room_alias = room.alias if room else f"#{booking.room_id}"
+    subject, html = booking_confirmed_html(booking, room_alias)
+    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
     return booking
 
 
@@ -138,11 +152,19 @@ async def read_my_room_bookings(session: SessionDep, user: CurrentUser):
     },
 )
 async def cancel_my_room_booking(
-    booking_id: int, session: SessionDep, user: CurrentUser
+    booking_id: int,
+    session: SessionDep,
+    user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
     try:
         booking = await meeting_room.cancel_room_booking(session, user.id, booking_id)
         await session.commit()
     except BookingError as err:
         raise APIError(404, str(err), err.code) from None
+
+    room = await session.get(MeetingRoom, booking.room_id)
+    room_alias = room.alias if room else f"#{booking.room_id}"
+    subject, html = booking_cancelled_html(booking, room_alias)
+    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
     return booking

@@ -318,6 +318,9 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
                     session, user_id, found.id, starts_at, ends_at
                 )
                 await session.commit()
+                subject, html = booking_confirmed_html(booking, found.alias)
+                await _send_ai_mail(session, user_id, subject, html)
+
                 return (
                     f"meeting room booking created: booking id {booking.id}, room {found.alias}, "
                     f"from {_fmt(booking.starts_at)} to {_fmt(booking.ends_at)}"
@@ -346,6 +349,10 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
                     )
                 booking = await cancel_room_booking(session, user_id, booking_id)
                 await session.commit()
+                room = await session.get(MeetingRoom, booking.room_id)
+                room_alias = room.alias if room else f"#{booking.room_id}"
+                subject, html = booking_cancelled_html(booking, room_alias)
+                await _send_ai_mail(session, user_id, subject, html)
                 return f"meeting room booking {booking.id} cancelled"
         except BookingError as error:
             return _error_text(error)
