@@ -1,11 +1,13 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import MeetingRoom, MeetingRoomBooking, User
+from app.services.meeting_room import auto_cancel_room_checkin
 
 pytestmark = pytest.mark.anyio
 
@@ -292,3 +294,166 @@ async def test_cancel_someone_elses_room_booking_returns_404(
 
     assert response.status_code == 404
     assert response.json()["code"] == "booking_not_found"
+
+
+async def auth_user(client: AsyncClient, session: AsyncSession):
+    """Register and log in a user, return (user, headers)."""
+    email = f"{uuid4().hex}@example.com"
+    await client.post(
+        "/api/v1/auth/register",
+        json={"email": email, "password": "secret-password", "full_name": "Tester"},
+    )
+    response = await client.post(
+        "/api/v1/auth/login", json={"email": email, "password": "secret-password"}
+    )
+    user = await session.scalar(select(User).where(User.email == email))
+    return user, {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def add_own_room_booking(
+    session: AsyncSession,
+    room: MeetingRoom,
+    user: User,
+    starts_at: datetime,
+    ends_at: datetime,
+) -> MeetingRoomBooking:
+    booking = MeetingRoomBooking(
+        room_id=room.id, user_id=user.id, starts_at=starts_at, ends_at=ends_at
+    )
+    session.add(booking)
+    await session.flush()
+    return booking
+
+
+def check_in_url(booking_id: int) -> str:
+    return f"{BOOKINGS_URL}/{booking_id}/check-in"
+
+
+async def test_check_in_during_window_confirms_presence(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    user, headers = await auth_user(client, session)
+    now = datetime.now(UTC)
+    booking = await add_own_room_booking(
+        session, chili, user, now - timedelta(minutes=1), now + timedelta(hours=1)
+    )
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["is_checked_in"] is True
+    assert response.json()["status"] == "confirmed"
+
+
+async def test_check_in_too_early_returns_422(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    user, headers = await auth_user(client, session)
+    now = datetime.now(UTC)
+    booking = await add_own_room_booking(
+        session, chili, user, now + timedelta(minutes=30), now + timedelta(hours=1)
+    )
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "checkin_not_available_yet"
+
+
+async def test_check_in_after_window_cancels_booking(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    user, headers = await auth_user(client, session)
+    now = datetime.now(UTC)
+    booking = await add_own_room_booking(
+        session, chili, user, now - timedelta(minutes=30), now + timedelta(minutes=30)
+    )
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "checkin_window_expired"
+    await session.refresh(booking)
+    assert booking.status == "cancelled"
+
+
+async def test_check_in_twice_returns_409(client: AsyncClient, session: AsyncSession):
+    chili = await add_room(session, 10301, "Chili")
+    user, headers = await auth_user(client, session)
+    now = datetime.now(UTC)
+    booking = await add_own_room_booking(
+        session, chili, user, now - timedelta(minutes=1), now + timedelta(hours=1)
+    )
+    await client.post(check_in_url(booking.id), headers=headers)
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "room_already_checked_in"
+
+
+async def test_check_in_cancelled_booking_returns_409(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    user, headers = await auth_user(client, session)
+    now = datetime.now(UTC)
+    booking = await add_own_room_booking(
+        session, chili, user, now - timedelta(minutes=1), now + timedelta(hours=1)
+    )
+    booking.status = "cancelled"
+    await session.flush()
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "booking_already_cancelled"
+
+
+async def test_check_in_someone_elses_booking_returns_404(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    booking = await add_room_booking(session, chili)
+    _, headers = await auth_user(client, session)
+
+    response = await client.post(check_in_url(booking.id), headers=headers)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "booking_not_found"
+
+
+async def test_check_in_requires_auth(client: AsyncClient):
+    response = await client.post(check_in_url(1))
+
+    assert response.status_code == 401
+
+
+async def test_auto_cancel_frees_room_without_check_in(session: AsyncSession):
+    chili = await add_room(session, 10301, "Chili")
+    user = User(email=f"{uuid4().hex}@example.com", password_hash="x", full_name="U")
+    session.add(user)
+    await session.flush()
+    now = datetime.now(UTC)
+    # Started 30 minutes ago, nobody checked in: cancelled
+    forgotten = await add_own_room_booking(
+        session, chili, user, now - timedelta(minutes=30), now + timedelta(minutes=30)
+    )
+    # Started 30 minutes ago, checked in: kept (another room, the times overlap)
+    ketchup = await add_room(session, 10302, "Ketchup")
+    attended = await add_own_room_booking(
+        session, ketchup, user, now - timedelta(minutes=30), now + timedelta(minutes=30)
+    )
+    attended.is_checked_in = True
+    await session.flush()
+
+    expired = await auto_cancel_room_checkin(session)
+
+    assert [b.id for b in expired] == [forgotten.id]
+    await session.refresh(forgotten)
+    await session.refresh(attended)
+    assert forgotten.status == "cancelled"
+    assert attended.status == "confirmed"
