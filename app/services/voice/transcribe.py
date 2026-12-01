@@ -5,7 +5,8 @@ from groq import Groq
 
 from app.core.config import settings
 
-WHISPER_MODEL = "whisper-large-v3-turbo"
+# The model is set in app/core/config.py (WHISPER_MODEL in .env), like the other settings
+WHISPER_MODEL = settings.whisper_model
 SUPPORTED_LANGUAGES = {"ru", "ro", "en"}
 
 LANGUAGE_ALIASES = {
@@ -16,6 +17,12 @@ LANGUAGE_ALIASES = {
     "en": "en",
     "english": "en",
 }
+
+# Whisper keeps the spelling of words from the prompt, so the meeting room
+# names and seat labels are recognized as written in the office. The prompt
+# has no sentences in any one language: it must not push Whisper towards
+# Russian, Romanian or English when the language is detected automatically.
+VOCABULARY_PROMPT = "Chili, Ketchup, Boiling Room, Cabină 1, Cabină 2, 7-A03."
 
 
 @dataclass(frozen=True)
@@ -47,6 +54,7 @@ def _request_transcription(
             "file": audio,
             "model": WHISPER_MODEL,
             "response_format": response_format,
+            "prompt": VOCABULARY_PROMPT,
         }
 
         if language is not None:

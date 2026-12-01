@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     database_url: str
     groq_api_key: str
+    whisper_model: str = "whisper-large-v3"
     google_api_key: str = ""
     llm_provider: Literal["gemini", "ollama"] = "gemini"
     llm_model: str = "gemini-3.5-flash-lite"

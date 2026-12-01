@@ -30,29 +30,36 @@ class AudioTooLargeError(ValueError):
     """The uploaded audio exceeds the configured size limit."""
 
 
-def _has_audio_signature(suffix: str, header: bytes) -> bool:
-    """Check recognizable audio container signatures."""
-    if suffix == ".wav":
-        return header.startswith(b"RIFF") and header[8:12] == b"WAVE"
+def _detect_audio_suffix(header: bytes) -> str | None:
+    """Return the extension of the audio container found in the header, if any."""
+    if header.startswith(b"RIFF") and header[8:12] == b"WAVE":
+        return ".wav"
 
-    if suffix == ".flac":
-        return header.startswith(b"fLaC")
+    if header.startswith(b"fLaC"):
+        return ".flac"
 
-    if suffix == ".ogg":
-        return header.startswith(b"OggS")
+    if header.startswith(b"OggS"):
+        return ".ogg"
 
-    if suffix == ".webm":
-        return header.startswith(b"\x1a\x45\xdf\xa3")
+    if header.startswith(b"\x1a\x45\xdf\xa3"):
+        return ".webm"
 
-    if suffix in {".mp4", ".m4a"}:
-        return header[4:8] == b"ftyp"
+    if header[4:8] == b"ftyp":
+        return ".mp4"
 
-    if suffix in {".mp3", ".mpeg", ".mpga"}:
-        return header.startswith(b"ID3") or (
-            len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0
-        )
+    if header.startswith(b"ID3") or (
+        len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0
+    ):
+        return ".mp3"
 
-    return False
+    return None
+
+
+# Extensions that name the same container as the detected one.
+_SAME_CONTAINER = {
+    ".mp4": {".mp4", ".m4a"},
+    ".mp3": {".mp3", ".mpeg", ".mpga"},
+}
 
 
 async def save_uploaded_audio(file: UploadFile) -> Path:
@@ -84,10 +91,18 @@ async def save_uploaded_audio(file: UploadFile) -> Path:
         if total_size == 0:
             raise InvalidAudioError("Audio file is empty")
 
-        if not _has_audio_signature(suffix, header):
+        # The format comes from the file content, not the name: browsers do not always
+        # report the type they recorded (Firefox), so the extension may not match.
+        detected = _detect_audio_suffix(header)
+        if detected is None:
             raise InvalidAudioError(
                 "File content does not match a supported audio format"
             )
+
+        if suffix not in _SAME_CONTAINER.get(detected, {detected}):
+            renamed = audio_path.with_suffix(detected)
+            audio_path.rename(renamed)
+            audio_path = renamed
 
         return audio_path
 

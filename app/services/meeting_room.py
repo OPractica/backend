@@ -1,12 +1,18 @@
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.database import MeetingRoom, MeetingRoomBooking
-from app.services.booking import BookingError, validate_booking_rules
+from app.services.booking import (
+    BookingError,
+    BookingRuleError,
+    validate_booking_rules,
+)
 
 
 async def get_rooms_with_status(
@@ -109,6 +115,67 @@ async def cancel_room_booking(
     booking.status = "cancelled"
     await session.flush()
     return booking
+
+
+async def check_in_room_booking(
+    session: AsyncSession, user_id: int, booking_id: int
+) -> MeetingRoomBooking:
+    booking = await session.get(MeetingRoomBooking, booking_id)
+    if booking is None or booking.user_id != user_id:
+        raise BookingError(f"Бронь {booking_id} не найдена.", "booking_not_found")
+    if booking.status != "confirmed":
+        raise BookingError(
+            f"Бронь {booking_id} уже отменена.", "booking_already_cancelled"
+        )
+    if booking.is_checked_in:
+        raise BookingError(
+            f"Присутствие на брони {booking_id} уже подтверждено.",
+            "room_already_checked_in",
+        )
+
+    office_tz = ZoneInfo(settings.office_timezone)
+    now = datetime.now(office_tz)
+    start = booking.starts_at.astimezone(office_tz)
+
+    # Available 5 minutes before the start, like seat check-in
+    if now < start - timedelta(minutes=5):
+        raise BookingRuleError(
+            "Регистрация на переговорную пока недоступна.", "checkin_not_available_yet"
+        )
+
+    # The booking is cancelled if nobody checks in within the window
+    deadline = start + timedelta(minutes=settings.checkin_minutes)
+    if now > deadline:
+        booking.status = "cancelled"
+        await session.flush()
+        raise BookingError(
+            f"Время регистрации истекло ({settings.checkin_minutes} мин.), "
+            f"бронь {booking_id} отменена.",
+            "checkin_window_expired",
+        )
+
+    booking.is_checked_in = True
+    await session.flush()
+    return booking
+
+
+async def auto_cancel_room_checkin(session: AsyncSession) -> list[MeetingRoomBooking]:
+    """Cancel room bookings that nobody checked in to within the window."""
+    office_tz = ZoneInfo(settings.office_timezone)
+    cutoff = datetime.now(office_tz) - timedelta(minutes=settings.checkin_minutes)
+    result = await session.scalars(
+        select(MeetingRoomBooking).where(
+            MeetingRoomBooking.status == "confirmed",
+            MeetingRoomBooking.is_checked_in.is_(False),
+            MeetingRoomBooking.starts_at <= cutoff,
+        )
+    )
+    expired = list(result)
+    for booking in expired:
+        booking.status = "cancelled"
+    if expired:
+        await session.flush()
+    return expired
 
 
 async def list_user_room_bookings(

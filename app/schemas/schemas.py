@@ -129,5 +129,6 @@ class MeetingRoomBookingResponse(BaseModel):
     starts_at: datetime
     ends_at: datetime
     status: str
+    is_checked_in: bool
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

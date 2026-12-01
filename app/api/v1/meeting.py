@@ -1,13 +1,15 @@
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, BackgroundTasks, Query, status
 
 from app.api.deps import CurrentUser
 from app.api.errors import APIError
 from app.api.openapi import AUTH_RESPONSES, error_response
+from app.api.v1.bookings import _send_booking_mail
 from app.api.v1.seats import _with_office_tz
 from app.core.db import SessionDep
+from app.models.database import MeetingRoom
 from app.schemas.schemas import (
     MeetingRoomBookingCreate,
     MeetingRoomBookingResponse,
@@ -15,6 +17,10 @@ from app.schemas.schemas import (
 )
 from app.services import meeting_room
 from app.services.booking import BookingError, BookingRuleError
+from app.services.email_templates import (
+    booking_cancelled_html,
+    booking_confirmed_html,
+)
 
 router = APIRouter(prefix="/meeting", tags=["meeting rooms"])
 
@@ -96,7 +102,10 @@ async def read_busy_rooms(
     },
 )
 async def book_room(
-    booking_in: MeetingRoomBookingCreate, session: SessionDep, user: CurrentUser
+    booking_in: MeetingRoomBookingCreate,
+    session: SessionDep,
+    user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
     try:
         booking = await meeting_room.create_room_booking(
@@ -111,6 +120,11 @@ async def book_room(
         raise APIError(422, str(err), err.code) from None
     except BookingError as err:
         raise APIError(409, str(err), err.code) from None
+
+    room = await session.get(MeetingRoom, booking.room_id)
+    room_alias = room.alias if room else f"#{booking.room_id}"
+    subject, html = booking_confirmed_html(booking, room_alias)
+    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
     return booking
 
 
@@ -138,11 +152,63 @@ async def read_my_room_bookings(session: SessionDep, user: CurrentUser):
     },
 )
 async def cancel_my_room_booking(
-    booking_id: int, session: SessionDep, user: CurrentUser
+    booking_id: int,
+    session: SessionDep,
+    user: CurrentUser,
+    background_tasks: BackgroundTasks,
 ):
     try:
         booking = await meeting_room.cancel_room_booking(session, user.id, booking_id)
         await session.commit()
     except BookingError as err:
         raise APIError(404, str(err), err.code) from None
+
+    room = await session.get(MeetingRoom, booking.room_id)
+    room_alias = room.alias if room else f"#{booking.room_id}"
+    subject, html = booking_cancelled_html(booking, room_alias)
+    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
+    return booking
+
+
+@router.post(
+    "/bookings/{booking_id}/check-in",
+    response_model=MeetingRoomBookingResponse,
+    summary="Check in to my meeting room booking",
+    description=(
+        "Confirms that you are in the room. Available from 5 minutes before the "
+        "start. A booking nobody checks in to within the check-in window is cancelled."
+    ),
+    responses={
+        404: error_response(
+            "The booking does not exist, is someone else's",
+            "Бронь 7 не найдена.",
+            "booking_not_found",
+        ),
+        409: error_response(
+            "The booking is cancelled, already checked in or its check-in window "
+            "has expired",
+            "Время регистрации истекло (10 мин.), бронь 7 отменена.",
+            "checkin_window_expired",
+        ),
+        422: error_response(
+            "Check-in is not available yet",
+            "Регистрация на переговорную пока недоступна.",
+            "checkin_not_available_yet",
+        ),
+        **AUTH_RESPONSES,
+    },
+)
+async def check_in_my_room_booking(
+    booking_id: int, session: SessionDep, user: CurrentUser
+):
+    try:
+        booking = await meeting_room.check_in_room_booking(session, user.id, booking_id)
+        await session.commit()
+    except BookingRuleError as err:
+        raise APIError(422, str(err), err.code) from None
+    except BookingError as err:
+        # An expired booking is cancelled before the error, keep that change
+        await session.commit()
+        status_code = 404 if err.code == "booking_not_found" else 409
+        raise APIError(status_code, str(err), err.code) from None
     return booking

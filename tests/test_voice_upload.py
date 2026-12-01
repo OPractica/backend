@@ -99,6 +99,40 @@ async def test_upload_rejects_fake_audio(tmp_path, monkeypatch):
         await audio.close()
 
 
+OGG_DATA = b"OggS" + b"\x00" * 40
+
+
+@pytest.mark.anyio
+async def test_upload_detects_format_from_content(tmp_path, monkeypatch):
+    # Firefox can send Ogg audio under a .webm name: the content decides the format
+    monkeypatch.setattr(upload, "STORAGE_DIR", tmp_path)
+
+    audio = make_upload("recording.webm", OGG_DATA)
+
+    try:
+        path = await save_uploaded_audio(audio)
+
+        assert path.suffix == ".ogg"
+        assert path.read_bytes() == OGG_DATA
+        assert list(tmp_path.iterdir()) == [path]
+    finally:
+        await audio.close()
+
+
+@pytest.mark.anyio
+async def test_upload_keeps_name_of_same_container(tmp_path, monkeypatch):
+    monkeypatch.setattr(upload, "STORAGE_DIR", tmp_path)
+
+    audio = make_upload("recording.m4a", b"\x00\x00\x00\x20ftypM4A " + b"\x00" * 24)
+
+    try:
+        path = await save_uploaded_audio(audio)
+
+        assert path.suffix == ".m4a"
+    finally:
+        await audio.close()
+
+
 @pytest.mark.anyio
 async def test_upload_rejects_oversized_file(
     tmp_path,

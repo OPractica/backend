@@ -264,3 +264,27 @@ def test_empty_verbose_transcription(tmp_path, fake_groq):
 
     with pytest.raises(ValueError, match="Transcription is empty"):
         transcribe.transcribe_audio_with_language(audio)
+
+
+# --- one request with the office vocabulary ---
+
+
+def test_one_request_with_room_names_in_the_prompt(tmp_path, fake_groq):
+    client, _ = fake_groq
+    audio = tmp_path / "sample.webm"
+    audio.write_bytes(b"fake audio content")
+    client.audio.transcriptions.create.return_value = SimpleNamespace(
+        text="Rezervă sala Ketchup", language="romanian"
+    )
+
+    result = transcribe.transcribe_audio_with_language(audio)
+
+    assert result == transcribe.TranscriptionResult("Rezervă sala Ketchup", "ro")
+    client.audio.transcriptions.create.assert_called_once()
+    options = client.audio.transcriptions.create.call_args.kwargs
+    for room in ("Chili", "Ketchup", "Boiling Room", "Cabină 1", "Cabină 2"):
+        assert room in options["prompt"]
+
+
+def test_model_comes_from_config():
+    assert transcribe.WHISPER_MODEL == transcribe.settings.whisper_model
