@@ -145,3 +145,38 @@ def test_negative_docking_station(language, text):
     result = extract_preferences(text, language)
 
     assert result["attributes"]["docking_station"] is False
+
+
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("ro", "Nu, cred că mai bine ocup un loc la geam fără două monitoare."),
+        ("ru", "Место у окна без двух мониторов"),
+        ("en", "A window seat without two monitors"),
+    ],
+)
+def test_without_two_monitors_drops_monitor_requirement(language, text):
+    result = extract_preferences(text, language)
+
+    assert result["attributes"]["near_window"] is True
+    assert "monitors_min" not in result["attributes"]
+
+
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        (
+            "ro",
+            (
+                "Ocupă-mi, te rog, un loc unde voi avea multe persoane lângă mine "
+                "să nu fie liniște."
+            ),
+        ),
+        ("ru", "Место, чтобы не было тихо"),
+        ("en", "A desk that is not quiet"),
+    ],
+)
+def test_not_quiet_rejects_quiet_seats(language, text):
+    result = extract_preferences(text, language)
+
+    assert result["attributes"]["quiet"] is False
