@@ -91,8 +91,16 @@ async def read_busy_rooms(
     response_model=MeetingRoomBookingResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Book a meeting room",
-    description="The same office-hours rules as for seat bookings apply.",
+    description=(
+        "The same office-hours rules as for seat bookings apply. `attendee_ids` are "
+        "ids of users who get the confirmation and cancellation emails too."
+    ),
     responses={
+        422: error_response(
+            "An attendee does not exist or the booking breaks the office-hours rules",
+            "Некоторые участники не найдены.",
+            "attendee_not_found",
+        ),
         409: error_response(
             "The room does not exist or is already booked for this time",
             "Переговорка Orange {kITchen} - Chili уже занята на это время.",
@@ -114,6 +122,9 @@ async def book_room(
             booking_in.room_id,
             booking_in.starts_at,
             booking_in.ends_at,
+            booking_in.subject,
+            booking_in.agenda,
+            booking_in.attendee_ids,
         )
         await session.commit()
     except BookingRuleError as err:
@@ -124,7 +135,8 @@ async def book_room(
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
     subject, html = booking_confirmed_html(booking, room_alias)
-    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
+    for email in {user.email, *(a.email for a in booking.attendees)}:
+        background_tasks.add_task(_send_booking_mail, email, subject, html)
     return booking
 
 
@@ -166,7 +178,8 @@ async def cancel_my_room_booking(
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
     subject, html = booking_cancelled_html(booking, room_alias)
-    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
+    for email in {user.email, *(a.email for a in booking.attendees)}:
+        background_tasks.add_task(_send_booking_mail, email, subject, html)
     return booking
 
 

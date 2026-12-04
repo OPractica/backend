@@ -198,6 +198,7 @@ async def test_book_room_then_it_is_busy_and_cancel_frees_it(
         headers=headers,
         json={
             "room_id": 10301,
+            "subject": "Sync",
             "starts_at": PARAMS["fromDate"],
             "ends_at": PARAMS["toDate"],
         },
@@ -229,6 +230,7 @@ async def test_book_busy_room_returns_409(client: AsyncClient, session: AsyncSes
         headers=headers,
         json={
             "room_id": chili.id,
+            "subject": "Sync",
             "starts_at": "2030-01-15T09:15:00Z",
             "ends_at": "2030-01-15T10:00:00Z",
         },
@@ -246,6 +248,7 @@ async def test_book_unknown_room_returns_409(client: AsyncClient):
         headers=headers,
         json={
             "room_id": 999,
+            "subject": "Sync",
             "starts_at": PARAMS["fromDate"],
             "ends_at": PARAMS["toDate"],
         },
@@ -266,6 +269,7 @@ async def test_book_room_on_weekend_returns_422(
         headers=headers,
         json={
             "room_id": 10301,
+            "subject": "Sync",
             "starts_at": "2030-01-19T09:00:00Z",
             "ends_at": "2030-01-19T09:30:00Z",
         },
@@ -273,6 +277,82 @@ async def test_book_room_on_weekend_returns_422(
 
     assert response.status_code == 422
     assert response.json()["code"] == "office_closed_weekend"
+
+
+async def test_book_room_saves_subject_agenda_and_attendees(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+    attendee = User(
+        email=f"{uuid4().hex}@example.com", password_hash="x", full_name="A"
+    )
+    session.add(attendee)
+    await session.flush()
+
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json={
+            "room_id": 10301,
+            "starts_at": PARAMS["fromDate"],
+            "ends_at": PARAMS["toDate"],
+            "subject": "Sprint planning",
+            "agenda": "1. Demo\n2. Backlog",
+            "attendee_ids": [attendee.id, attendee.id],
+        },
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["subject"] == "Sprint planning"
+    assert body["agenda"] == "1. Demo\n2. Backlog"
+    assert body["attendees"] == [
+        {"id": attendee.id, "email": attendee.email, "full_name": "A"}
+    ]
+    mine = await client.get(f"{BOOKINGS_URL}/me", headers=headers)
+    assert mine.json()[0]["attendees"][0]["id"] == attendee.id
+
+
+async def test_book_room_with_unknown_attendee_returns_422(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json={
+            "room_id": 10301,
+            "starts_at": PARAMS["fromDate"],
+            "ends_at": PARAMS["toDate"],
+            "subject": "Sync",
+            "attendee_ids": [999999],
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "attendee_not_found"
+
+
+async def test_book_room_without_subject_returns_422(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json={
+            "room_id": 10301,
+            "starts_at": PARAMS["fromDate"],
+            "ends_at": PARAMS["toDate"],
+        },
+    )
+
+    assert response.status_code == 422
 
 
 async def test_book_room_requires_auth(client: AsyncClient):
@@ -318,7 +398,13 @@ async def add_own_room_booking(
     ends_at: datetime,
 ) -> MeetingRoomBooking:
     booking = MeetingRoomBooking(
-        room_id=room.id, user_id=user.id, starts_at=starts_at, ends_at=ends_at
+        room_id=room.id,
+        user_id=user.id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        # Like the service: the response reads attendees, and an async session
+        # cannot load them lazily
+        attendees=[],
     )
     session.add(booking)
     await session.flush()

@@ -120,6 +120,16 @@ class MeetingRoomBookingCreate(BaseModel):
     room_id: int
     starts_at: datetime
     ends_at: datetime
+    subject: str = Field(min_length=1, max_length=200)
+    agenda: str | None = Field(default=None, max_length=5000)
+    attendee_ids: list[int] = Field(default_factory=list, max_length=100)
+
+
+class MeetingAttendee(BaseModel):
+    id: int
+    email: str
+    full_name: str
+    model_config = ConfigDict(from_attributes=True)
 
 
 class MeetingRoomBookingResponse(BaseModel):
@@ -130,5 +140,8 @@ class MeetingRoomBookingResponse(BaseModel):
     ends_at: datetime
     status: str
     is_checked_in: bool
+    subject: str
+    agenda: str | None
+    attendees: list[MeetingAttendee]
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

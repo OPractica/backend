@@ -6,14 +6,17 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    Column,
     DateTime,
     ForeignKey,
     Integer,
     String,
+    Table,
+    Text,
     Uuid,
 )
 from sqlalchemy.dialects.postgresql import ExcludeConstraint
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 
@@ -99,6 +102,24 @@ class MeetingRoom(Base):
     )
 
 
+meeting_room_booking_attendees = Table(
+    "meeting_room_booking_attendees",
+    Base.metadata,
+    Column(
+        "booking_id",
+        Integer,
+        ForeignKey("meeting_room_bookings.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "user_id",
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+)
+
+
 class MeetingRoomBooking(Base):
     __tablename__ = "meeting_room_bookings"
 
@@ -116,6 +137,11 @@ class MeetingRoomBooking(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=True
     )
     is_checked_in: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    subject: Mapped[str] = mapped_column(String, default="", nullable=False)
+    agenda: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attendees: Mapped[list[User]] = relationship(
+        secondary=meeting_room_booking_attendees, lazy="selectin"
+    )
 
     __table_args__ = (
         CheckConstraint(
