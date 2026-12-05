@@ -14,6 +14,7 @@ from app.api.v1.bookings import router as bookings_router
 from app.api.v1.health import router as health_router
 from app.api.v1.meeting import router as meeting_router
 from app.api.v1.seats import router as seats_router
+from app.api.v1.users import router as users_router
 from app.api.v1.voice import router as voice_router
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -112,6 +113,7 @@ app.include_router(seats_router, prefix="/api/v1")
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(bookings_router, prefix="/api/v1")
 app.include_router(meeting_router, prefix="/api/v1")
+app.include_router(users_router, prefix="/api/v1")
 app.include_router(ai_router, prefix="/api/v1")
 app.include_router(voice_router, prefix="/api/v1")
 app.add_middleware(VoiceBodyLimitMiddleware)
