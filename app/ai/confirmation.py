@@ -16,6 +16,7 @@ from app.ai.messages import (
     booking_cancelled,
     booking_confirmation,
     cancel_question,
+    meeting_details,
     room_cancel_question,
     room_cancelled,
     room_confirmation,
@@ -30,7 +31,8 @@ BOOKED = re.compile(
 CANCELLED = re.compile(r"^booking (?P<id>\d+) cancelled$")
 ROOM_BOOKED = re.compile(
     r"^meeting room booking created: booking id (?P<id>\d+), room (?P<room>.+), "
-    r"from (?P<start>\d{4}-\d{2}-\d{2} \d{2}:\d{2}) to (?P<end>\d{4}-\d{2}-\d{2} \d{2}:\d{2})$"
+    r"from (?P<start>\d{4}-\d{2}-\d{2} \d{2}:\d{2}) to (?P<end>\d{4}-\d{2}-\d{2} \d{2}:\d{2})"
+    r"(?:\nsubject: (?P<subject>[^\n]+))?(?:\nattendees: (?P<attendees>[^\n]+))?$"
 )
 ROOM_CANCELLED = re.compile(r"^meeting room booking (?P<id>\d+) cancelled$")
 CANCEL_REQUESTED = re.compile(
@@ -84,6 +86,7 @@ def confirmations_for(messages: list[BaseMessage], language: Language) -> list[s
                     datetime.strptime(found["end"], TIME_FORMAT),
                     int(found["id"]),
                 )
+                + meeting_details(language, found["subject"], found["attendees"])
             )
         elif message.name == "cancel_meeting_room_booking" and (
             found := ROOM_CANCELLED.match(content)

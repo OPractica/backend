@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from langchain_core.tools import BaseTool, tool
 
+from app.ai.attendees import find_attendees
 from app.ai.pending import PendingCancel
 from app.core.config import settings
 from app.core.db import SessionLocal
@@ -84,6 +85,7 @@ def _error_hint(code: str) -> str | None:
         "room_not_found": "no such meeting room, or it is not available",
         "room_alias_ambiguous": "the meeting room name matches several rooms",
         "room_already_booked": "the meeting room is already booked for this time",
+        "room_too_small": "the meeting room is too small for all the participants",
         "booking_not_found": "there is no such booking",
         "booking_already_cancelled": "the booking is already cancelled",
         "booking_in_past": "bookings in the past are not allowed",
@@ -150,6 +152,33 @@ async def _send_ai_mail(session, user_id: int, subject: str, html: str) -> None:
         logger.exception("Failed to send AI booking email")
 
 
+def _one_line(value: str) -> str:
+    return " ".join(value.split())
+
+
+async def _send_room_mails(session, booking, room_alias: str, cancelled: bool) -> None:
+    """Письмо организатору и участникам о брони или отмене переговорной.
+
+    Ошибка письма не должна превращать выполненную бронь или отмену в неудачу.
+    """
+    try:
+        await session.refresh(booking, ["attendees"])
+        organizer = await session.get(User, booking.user_id)
+        name = organizer.full_name if organizer else "-"
+        recipients = [(booking.user_id, False)]
+        recipients += [(attendee.id, True) for attendee in booking.attendees]
+        for recipient_id, is_invite in recipients:
+            if cancelled:
+                subject, html = meeting_room_cancelled_html(booking, room_alias, name)
+            else:
+                subject, html = meeting_room_confirmed_html(
+                    booking, room_alias, name, is_invite=is_invite
+                )
+            await _send_ai_mail(session, recipient_id, subject, html)
+    except Exception:
+        logger.exception("Failed to send meeting room emails")
+
+
 async def cancel_confirmed(user_id: int, actions: list[PendingCancel]) -> list[bool]:
     """Отменить брони, которые пользователь подтвердил. Вернуть успех по каждой."""
     results = []
@@ -159,8 +188,11 @@ async def cancel_confirmed(user_id: int, actions: list[PendingCancel]) -> list[b
             async with SessionLocal() as session:
                 booking = await cancel(session, user_id, action["id"])
                 await session.commit()
-                # Письма отправляются только о местах, как и в инструменте отмены
-                if action["kind"] == "seat":
+                if action["kind"] == "room":
+                    room = await session.get(MeetingRoom, booking.room_id)
+                    alias = room.alias if room else f"#{booking.room_id}"
+                    await _send_room_mails(session, booking, alias, cancelled=True)
+                else:
                     seat = await session.get(Seat, booking.seat_id)
                     seat_label = seat.label if seat else f"#{booking.seat_id}"
                     subject, html = booking_cancelled_html(booking, seat_label)
@@ -320,33 +352,58 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
         )
 
     @tool
-    async def book_meeting_room(room: str, start: str, end: str) -> str:
-        """Забронировать переговорную для текущего пользователя.
+    async def book_meeting_room(
+        room: str,
+        start: str,
+        end: str,
+        subject: str = "",
+        attendees: str = "",
+        agenda: str = "",
+    ) -> str:
+        """Забронировать переговорную для текущего пользователя, можно с темой и участниками.
 
         room: название переговорной: Chili, Ketchup, Boiling Room, Cabină 1 или Cabină 2.
         Бери его из результата search_free_meeting_rooms или из слов пользователя, ничего не придумывай.
         start: начало, формат ГГГГ-ММ-ДДTЧЧ:ММ, местное время.
         end: конец в том же формате.
+        subject: тема встречи словами пользователя. Пусто, если он её не называл.
+        attendees: участники через запятую: имя и фамилия латиницей в именительном падеже
+        или почта («с Ионом Попеску и Марией» -> "Ion Popescu, Maria"). Себя не добавляй.
+        Пусто, если пользователь никого не назвал. Никогда не придумывай имена.
+        agenda: повестка, только если пользователь её продиктовал.
         """
         try:
             starts_at, ends_at = _parse_interval(start, end)
             async with SessionLocal() as session:
                 found = await get_room_by_alias(session, room, MEETING_ROOMS_OFFICE_ID)
+                people = await find_attendees(session, attendees, user_id)
+                if people and len(people) + 1 > found.capacity:
+                    raise BookingError(
+                        f"Переговорка {found.alias} мала.", "room_too_small"
+                    )
                 [booking] = await create_room_booking(
-                    session, user_id, found.id, starts_at, ends_at
+                    session,
+                    user_id,
+                    found.id,
+                    starts_at,
+                    ends_at,
+                    subject=_one_line(subject)[:200],
+                    agenda=agenda.strip()[:5000] or None,
+                    attendee_ids=[person.id for person in people],
                 )
                 await session.commit()
-                user = await session.get(User, user_id)
-                organizer_name = user.full_name if user else "-"
-                subject, html = meeting_room_confirmed_html(
-                    booking, found.alias, organizer_name
-                )
-                await _send_ai_mail(session, user_id, subject, html)
+                await _send_room_mails(session, booking, found.alias, cancelled=False)
 
-                return (
+                result = (
                     f"meeting room booking created: booking id {booking.id}, room {found.alias}, "
                     f"from {_fmt(booking.starts_at)} to {_fmt(booking.ends_at)}"
                 )
+                if booking.subject:
+                    result += f"\nsubject: {booking.subject}"
+                if people:
+                    names = ", ".join(_one_line(p.full_name or p.email) for p in people)
+                    result += f"\nattendees: {names}"
+                return result
         except BookingError as error:
             return _error_text(error)
 
@@ -373,12 +430,7 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
                 await session.commit()
                 room = await session.get(MeetingRoom, booking.room_id)
                 room_alias = room.alias if room else f"#{booking.room_id}"
-                user = await session.get(User, user_id)
-                organizer_name = user.full_name if user else "-"
-                subject, html = meeting_room_cancelled_html(
-                    booking, room_alias, organizer_name
-                )
-                await _send_ai_mail(session, user_id, subject, html)
+                await _send_room_mails(session, booking, room_alias, cancelled=True)
                 return f"meeting room booking {booking.id} cancelled"
         except BookingError as error:
             return _error_text(error)
@@ -396,6 +448,12 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
             return "the user has no active meeting room bookings"
         return "\n".join(
             f"meeting room booking {b.id}: room {aliases[b.id]}, {_fmt(b.starts_at)} - {_fmt(b.ends_at)}"
+            + (f", subject: {_one_line(b.subject)}" if b.subject else "")
+            + (
+                f", attendees: {', '.join(a.full_name or a.email for a in b.attendees)}"
+                if b.attendees
+                else ""
+            )
             for b in bookings
         )
 
