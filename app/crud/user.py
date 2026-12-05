@@ -1,4 +1,4 @@
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
@@ -33,3 +33,23 @@ async def get_user_by_id(session: AsyncSession, user_id: int) -> User | None:
     result = await session.scalar(query)
 
     return result
+
+
+async def search_users(
+    session: AsyncSession, query: str, exclude_user_id: int, limit: int
+) -> list[User]:
+    """Active users whose name or email contains the query, case ignored."""
+    result = await session.scalars(
+        select(User)
+        .where(
+            or_(
+                User.full_name.icontains(query, autoescape=True),
+                User.email.icontains(query, autoescape=True),
+            ),
+            User.is_active.is_(True),
+            User.id != exclude_user_id,
+        )
+        .order_by(User.full_name, User.id)
+        .limit(limit)
+    )
+    return list(result)
