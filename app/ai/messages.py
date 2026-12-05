@@ -55,6 +55,22 @@ def room_confirmation(
     return f"Meeting room {room} is booked for {day} from {start} to {end}. Booking number: {booking_id}."
 
 
+def meeting_details(
+    language: Language, subject: str | None, attendees: str | None
+) -> str:
+    """Тема и участники для подтверждения брони переговорной (пустая строка, если нет)."""
+    titles = {
+        "ru": ("Тема", "Участники"),
+        "ro": ("Subiect", "Participanți"),
+        "en": ("Subject", "Attendees"),
+    }[language]
+    return "".join(
+        f"\n{title}: {value}"
+        for title, value in zip(titles, (subject, attendees), strict=True)
+        if value
+    )
+
+
 def room_cancelled(language: Language, booking_id: int) -> str:
     if language == "ru":
         return f"Бронь переговорной {booking_id} отменена."
