@@ -1,19 +1,30 @@
+from datetime import datetime
 from html import escape
+from zoneinfo import ZoneInfo
 
 from app.core.config import settings
 from app.models.database import Booking, MeetingRoomBooking
 
 
+def _office_time(moment: datetime) -> datetime:
+    office_tz = ZoneInfo(settings.office_timezone)
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=office_tz)
+    return moment.astimezone(office_tz)
+
+
 def booking_confirmed_html(booking: Booking, seat_label: str) -> tuple[str, str]:
     # Returns (subject, html) for booking confirmation in EN and RO.
+    start = _office_time(booking.starts_at)
+    end = _office_time(booking.ends_at)
     subject = f"Booking confirmed: {seat_label}"
     html = f"""\
 <h2>Booking Confirmed</h2>
 <p><i>Your desk has been successfully booked.</i></p>
 <ul>
     <li><b>Desk:</b> {seat_label}</li>
-    <li><b>Date:</b> {booking.starts_at:%d.%m.%Y}</li>
-    <li><b>Time:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+    <li><b>Date:</b> {start:%d.%m.%Y}</li>
+    <li><b>Time:</b> {start:%H:%M} - {end:%H:%M}</li>
 </ul>
 <p>This is an automated email, please do not reply.</p>
 
@@ -23,8 +34,8 @@ def booking_confirmed_html(booking: Booking, seat_label: str) -> tuple[str, str]
 <p><i>Locul dvs. a fost rezervat cu succes.</i></p>
 <ul>
   <li><b>Loc:</b> {seat_label}</li>
-  <li><b>Data:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Ora:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Data:</b> {start:%d.%m.%Y}</li>
+  <li><b>Ora:</b> {start:%H:%M} - {end:%H:%M}</li>
 </ul>
 <p>Acesta este un mesaj automat, vă rugăm să nu răspundeți.</p>
 """
@@ -33,14 +44,16 @@ def booking_confirmed_html(booking: Booking, seat_label: str) -> tuple[str, str]
 
 def booking_cancelled_html(booking: Booking, seat_label: str) -> tuple[str, str]:
     # Returns (subject, html) for booking cancellation in EN and RO.
+    start = _office_time(booking.starts_at)
+    end = _office_time(booking.ends_at)
     subject = f"Booking cancelled: {seat_label}"
     html = f"""\
 <h2>Booking Cancelled</h2>
 <p><i>Your booking has been cancelled.</i></p>
 <ul>
   <li><b>Desk:</b> {seat_label}</li>
-  <li><b>Date:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Time:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Date:</b> {start:%d.%m.%Y}</li>
+  <li><b>Time:</b> {start:%H:%M} - {end:%H:%M}</li>
 </ul>
 <p>This is an automated email, please do not reply.</p>
 <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;" />
@@ -48,8 +61,8 @@ def booking_cancelled_html(booking: Booking, seat_label: str) -> tuple[str, str]
 <p><i>Rezervarea dvs. a fost anulată.</i></p>
 <ul>
   <li><b>Loc:</b> {seat_label}</li>
-  <li><b>Data:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Ora:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Data:</b> {start:%d.%m.%Y}</li>
+  <li><b>Ora:</b> {start:%H:%M} - {end:%H:%M}</li>
 </ul>
 <p>Acesta este un mesaj automat, vă rugăm să nu răspundeți.</p>
 """
@@ -78,6 +91,8 @@ def meeting_room_confirmed_html(
     is_invite: bool = False,
 ) -> tuple[str, str]:
     # Returns (subject, html) for meeting room confirmation/invite in EN and RO.
+    start = _office_time(booking.starts_at)
+    end = _office_time(booking.ends_at)
     title_part, safe_room, safe_subject, safe_organizer, safe_attendees = (
         _meeting_common_fields(booking, room_alias, organizer_name)
     )
@@ -110,8 +125,8 @@ def meeting_room_confirmed_html(
   <li><b>Meeting Room:</b> {safe_room}</li>
   <li><b>Subject:</b> {safe_subject}</li>
   <li><b>Organizer:</b> {safe_organizer}</li>
-  <li><b>Date:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Time:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Date:</b> {start:%d.%m.%Y}</li>
+  <li><b>Time:</b> {start:%H:%M} - {end:%H:%M}</li>
   <li><b>Attendees:</b> {safe_attendees}</li>
   <li><b>Agenda:</b> {safe_agenda}</li>
 </ul>
@@ -125,8 +140,8 @@ def meeting_room_confirmed_html(
   <li><b>Sală:</b> {safe_room}</li>
   <li><b>Subiect:</b> {safe_subject}</li>
   <li><b>Organizator:</b> {safe_organizer}</li>
-  <li><b>Data:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Ora:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Data:</b> {start:%d.%m.%Y}</li>
+  <li><b>Ora:</b> {start:%H:%M} - {end:%H:%M}</li>
   <li><b>Participanți:</b> {safe_attendees}</li>
   <li><b>Agendă:</b> {safe_agenda}</li>
 </ul>
@@ -141,6 +156,8 @@ def meeting_room_cancelled_html(
     organizer_name: str = "-",
 ) -> tuple[str, str]:
     # Returns (subject, html) for meeting room cancellation in EN and RO.
+    start = _office_time(booking.starts_at)
+    end = _office_time(booking.ends_at)
     title_part, safe_room, safe_subject, safe_organizer, safe_attendees = (
         _meeting_common_fields(booking, room_alias, organizer_name)
     )
@@ -153,8 +170,8 @@ def meeting_room_cancelled_html(
   <li><b>Meeting Room:</b> {safe_room}</li>
   <li><b>Subject:</b> {safe_subject}</li>
   <li><b>Organizer:</b> {safe_organizer}</li>
-  <li><b>Date:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Time:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Date:</b> {start:%d.%m.%Y}</li>
+  <li><b>Time:</b> {start:%H:%M} - {end:%H:%M}</li>
   <li><b>Attendees:</b> {safe_attendees}</li>
 </ul>
 <p>This is an automated email, please do not reply.</p>
@@ -167,8 +184,8 @@ def meeting_room_cancelled_html(
   <li><b>Sală:</b> {safe_room}</li>
   <li><b>Subiect:</b> {safe_subject}</li>
   <li><b>Organizator:</b> {safe_organizer}</li>
-  <li><b>Data:</b> {booking.starts_at:%d.%m.%Y}</li>
-  <li><b>Ora:</b> {booking.starts_at:%H:%M} - {booking.ends_at:%H:%M}</li>
+  <li><b>Data:</b> {start:%d.%m.%Y}</li>
+  <li><b>Ora:</b> {start:%H:%M} - {end:%H:%M}</li>
   <li><b>Participanți:</b> {safe_attendees}</li>
 </ul>
 <p>Acesta este un mesaj automat, vă rugăm să nu răspundeți.</p>

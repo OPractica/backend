@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.models.database import MeetingRoom, Seat
 from app.services.booking import BookingRuleError, validate_booking_rules
 from app.services.holidays import HOLIDAYS, next_working_day, non_working_reason
+from app.services.meeting_room import series_starts
 
 
 @pytest.mark.parametrize("month,day", sorted(HOLIDAYS))
@@ -62,6 +63,20 @@ def test_validate_booking_rules_rejects_holiday_and_weekend():
             datetime(2030, 1, 19, 12, 0, tzinfo=tz),
         )
     assert exc_weekend.value.code == "office_closed_weekend"
+
+
+def test_daily_meeting_series_skips_public_holidays():
+    tz = ZoneInfo(settings.office_timezone)
+    starts = series_starts(
+        datetime(2030, 12, 24, 10, 0, tzinfo=tz),
+        "daily",
+        date(2030, 12, 27),
+    )
+    assert [d.date() for d in starts] == [
+        date(2030, 12, 24),
+        date(2030, 12, 26),
+        date(2030, 12, 27),
+    ]
 
 
 async def _auth_headers(client: AsyncClient) -> dict[str, str]:

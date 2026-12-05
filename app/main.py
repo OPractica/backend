@@ -19,7 +19,10 @@ from app.api.v1.voice import router as voice_router
 from app.core.config import settings
 from app.core.db import SessionLocal
 from app.services.booking import auto_cancel_checkin, cleanup_cancelled_bookings
-from app.services.meeting_room import auto_cancel_room_checkin
+from app.services.meeting_room import (
+    auto_cancel_room_checkin,
+    cleanup_cancelled_room_bookings,
+)
 from app.services.voice.body_limit import VoiceBodyLimitMiddleware
 from app.services.voice.storage import delete_expired_records
 
@@ -50,6 +53,7 @@ async def periodic_cleanup() -> None:
         try:
             async with SessionLocal() as session:
                 await cleanup_cancelled_bookings(session)
+                await cleanup_cancelled_room_bookings(session)
                 await session.commit()
         except Exception:
             logger.exception("Failed to clean up old cancelled bookings")

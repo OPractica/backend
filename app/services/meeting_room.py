@@ -3,7 +3,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import exists, select
+from sqlalchemy import delete, exists, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,6 +14,7 @@ from app.services.booking import (
     BookingRuleError,
     validate_booking_rules,
 )
+from app.services.holidays import non_working_reason
 
 
 async def get_rooms_with_status(
@@ -71,7 +72,7 @@ def series_starts(
     """Start times of every meeting in a series, the first one included.
 
     The meetings keep the office wall-clock time, also across a DST change.
-    A daily series skips weekends, when the office is closed.
+    A daily series skips weekends and public holidays, when the office is closed.
     """
     if recurrence == "none":
         return [starts_at]
@@ -96,7 +97,11 @@ def series_starts(
     starts = []
     day = first.date()
     while day <= repeat_until:
-        if recurrence != "daily" or day.weekday() < 5:
+        if (
+            day == first.date()
+            or recurrence != "daily"
+            or non_working_reason(day) is None
+        ):
             starts.append(
                 datetime.combine(day, first.timetz().replace(tzinfo=None), office_tz)
             )
@@ -311,6 +316,26 @@ async def auto_cancel_room_checkin(session: AsyncSession) -> list[MeetingRoomBoo
     if expired:
         await session.flush()
     return expired
+
+
+async def cleanup_cancelled_room_bookings(
+    session: AsyncSession,
+    retention_days: int | None = None,
+) -> int:
+    """Delete cancelled meeting room bookings older than the retention window."""
+    days = (
+        retention_days
+        if retention_days is not None
+        else settings.booking_retention_days
+    )
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    stmt = delete(MeetingRoomBooking).where(
+        MeetingRoomBooking.status == "cancelled",
+        MeetingRoomBooking.created_at <= cutoff,
+    )
+    result = await session.execute(stmt)
+    await session.flush()
+    return result.rowcount
 
 
 async def list_user_room_bookings(
