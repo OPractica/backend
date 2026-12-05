@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.models.database import MeetingRoom, MeetingRoomBooking
+from app.models.database import MeetingRoom, MeetingRoomBooking, User
 from app.services.booking import (
     BookingError,
     BookingRuleError,
@@ -67,6 +67,9 @@ async def create_room_booking(
     room_id: int,
     starts_at: datetime,
     ends_at: datetime,
+    subject: str = "",
+    agenda: str | None = None,
+    attendee_ids: list[int] | None = None,
 ) -> MeetingRoomBooking:
     validate_booking_rules(starts_at, ends_at)
 
@@ -76,8 +79,27 @@ async def create_room_booking(
             f"Переговорка {room_id} не найдена или недоступна.", "room_not_found"
         )
 
+    # The organizer is already in the meeting, so they are not an attendee
+    wanted_ids = set(attendee_ids or []) - {user_id}
+    attendees: list[User] = []
+    if wanted_ids:
+        result = await session.scalars(
+            select(User).where(User.id.in_(wanted_ids), User.is_active.is_(True))
+        )
+        attendees = list(result)
+        if len(attendees) != len(wanted_ids):
+            raise BookingRuleError(
+                "Некоторые участники не найдены.", "attendee_not_found"
+            )
+
     booking = MeetingRoomBooking(
-        user_id=user_id, room_id=room_id, starts_at=starts_at, ends_at=ends_at
+        user_id=user_id,
+        room_id=room_id,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        subject=subject,
+        agenda=agenda,
+        attendees=attendees,
     )
     try:
         # The database constraint rejects an overlapping booking, even a parallel
