@@ -67,7 +67,9 @@ def test_auto_language_voice_processing(
         "needs_clarification": [],
     }
 
-    fake_transcription.assert_called_once_with(audio_path, "auto")
+    fake_transcription.assert_called_once_with(
+        audio_path, "auto", context_language=None
+    )
 
 
 @pytest.mark.parametrize(
@@ -123,6 +125,7 @@ def test_manual_language_voice_processing(
     fake_transcription.assert_called_once_with(
         audio_path,
         language,
+        context_language=None,
     )
 
 

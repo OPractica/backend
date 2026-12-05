@@ -6,7 +6,9 @@ from fastapi import UploadFile
 
 from app.services.voice.storage import STORAGE_DIR
 
-MAX_AUDIO_BYTES = 24_000_000
+# A recording is up to 60 s (duration.py). A minute of the WAV the assistant
+# writes in Safari (16 kHz mono) is about 2 MB; webm/ogg are much smaller.
+MAX_AUDIO_BYTES = 4_000_000
 CHUNK_SIZE = 1024 * 1024
 
 SUPPORTED_EXTENSIONS = {
@@ -81,7 +83,7 @@ async def save_uploaded_audio(file: UploadFile) -> Path:
                 total_size += len(chunk)
 
                 if total_size > MAX_AUDIO_BYTES:
-                    raise AudioTooLargeError("Audio file exceeds the 24 MB limit")
+                    raise AudioTooLargeError("Audio file exceeds the 4 MB limit")
 
                 if len(header) < 16:
                     header += chunk[: 16 - len(header)]

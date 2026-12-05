@@ -110,6 +110,14 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     answer: str
     session_id: str
+    # Language of the dialog: the voice for POST /ai/speak
+    language: Literal["ru", "ro", "en"]
+
+
+class SpeakRequest(BaseModel):
+    # Longer texts are read up to AZURE_TTS_MAX_CHARS, cut at a sentence end
+    text: str = Field(min_length=1, max_length=5000)
+    language: Literal["ru", "ro", "en"]
 
 
 class MeetingRoomWithStatus(BaseModel):

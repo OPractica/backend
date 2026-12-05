@@ -222,3 +222,6 @@ __marimo__/
 # Local databases and OS files
 *.db
 .DS_Store
+
+# Voice recordings of users (app/services/voice/storage.py)
+audio_storage/

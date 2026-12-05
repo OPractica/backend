@@ -8,7 +8,7 @@ The web client lives in [OPractica/frontend](https://github.com/OPractica/fronte
 
 ## Architecture
 
-[![Backend architecture: the frontend calls the REST, AI chat and voice routers; services and CRUD read and write PostgreSQL; the AI chat runs a LangGraph dialog, a booking agent with an LLM and tools; voice goes to Groq Whisper; emails go through Microsoft Graph or SMTP](docs/architecture.svg)](docs/architecture.svg)
+[![Backend architecture: the frontend calls the REST, AI chat and voice routers; services and CRUD read and write PostgreSQL; the AI chat runs a LangGraph dialog, a booking agent with an LLM and tools; voice goes to Azure Speech, with Groq Whisper as the reserve; emails go through Microsoft Graph or SMTP](docs/architecture.svg)](docs/architecture.svg)
 
 *The routers in `app/api/v1` stay thin and call `app/services` and `app/crud`. The AI assistant in `app/ai` books through the same services as the REST API. Click the image to open it at full size.*
 
@@ -45,7 +45,11 @@ Then fill in `.env`. Never commit it. The table lists every setting from `.env.e
 |---|---|---|---|
 | `DATABASE_URL` | yes | | Database connection, `postgresql+asyncpg://<user>:<password>@<host>:5432/<db>`. Use `localhost` for the local Docker database. For a cloud database such as Supabase, add `?ssl=require` |
 | `JWT_SECRET` | yes | | Key that signs access tokens (HS256). Use a random string of at least 32 bytes, for example from `python -c "import secrets; print(secrets.token_hex(32))"` |
-| `GROQ_API_KEY` | yes | | Groq API key for voice transcription. The app doesn't start without it; any value works if you don't use voice |
+| `AZURE_SPEECH_KEY` | for voice | empty | Key of the Azure Speech resource. It recognizes speech (`/voice/transcribe`) and reads answers aloud (`/ai/speak`). Without it the app starts, recognition uses Groq and `/ai/speak` answers `503` |
+| `AZURE_SPEECH_REGION` | no | `northeurope` | Region of the Azure Speech resource |
+| `AZURE_TTS_VOICE_RU`, `AZURE_TTS_VOICE_RO`, `AZURE_TTS_VOICE_EN` | no | `ru-RU-SvetlanaNeural`, `ro-RO-AlinaNeural`, `en-US-JennyNeural` | Azure neural voice for each language |
+| `AZURE_TTS_MAX_CHARS` | no | `1000` | `/ai/speak` reads a longer text up to the last sentence that fits |
+| `GROQ_API_KEY` | no | empty | Groq API key: Groq Whisper is the reserve for speech recognition when Azure fails (no key, 401/403, 429, 5xx, timeout) |
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | for Docker | `office`, `office`, `office_booking` | Credentials of the `db` container in `docker-compose.yml` |
 | `GOOGLE_API_KEY` | for the AI chat with Gemini | empty | Gemini API key. Without it `/ai/chat` answers `503` |
 | `LLM_PROVIDER` | no | `gemini` | `gemini` (cloud) or `ollama` (local model) |
@@ -142,7 +146,7 @@ docker compose up -d db
 uv run pytest
 ```
 
-The tests create their own database next to the one in `DATABASE_URL`, with a `_test` suffix (for example `office_booking_test`), and rebuild its tables on every run. CI runs them without real Groq or Gemini keys, but the settings still need `DATABASE_URL`, `GROQ_API_KEY` (any value) and `JWT_SECRET`.
+The tests create their own database next to the one in `DATABASE_URL`, with a `_test` suffix (for example `office_booking_test`), and rebuild its tables on every run. CI runs them without real Azure, Groq or Gemini keys: every call to them is mocked. The settings still need `DATABASE_URL` and `JWT_SECRET`.
 
 ## API overview
 
@@ -156,7 +160,7 @@ All endpoints are under `/api/v1`. The interactive docs at http://localhost:8000
 | Desk bookings | `POST /bookings`, `GET /bookings/me`, `PATCH /bookings/{booking_id}/cancel`, `POST /bookings/{booking_id}/check-in` | yes |
 | Meeting rooms | `GET /meeting/getMeetingRoomsWithStatusByOfficeId`, `GET /meeting/getBusyMeetingRoomsByOfficeId` | no |
 | Meeting room bookings | `POST /meeting/bookings`, `GET /meeting/bookings/me`, `PATCH /meeting/bookings/{booking_id}/cancel` | yes |
-| AI assistant | `POST /ai/chat` | yes |
+| AI assistant | `POST /ai/chat`, `POST /ai/speak` | yes |
 | Voice | `POST /voice/transcribe` | yes |
 
 - Protected endpoints take `Authorization: Bearer <access_token>`. `POST /auth/login` returns an access token and a refresh token. A refresh token works once: `POST /auth/refresh` returns a new pair, and reusing an old refresh token revokes the whole login session.
@@ -173,7 +177,7 @@ The code is in `app/ai/`. `POST /ai/chat` takes `{"text": "...", "session_id": "
 - **Agent** (`agent.py`). A LangChain agent with a system prompt that only allows searching, booking and cancelling desks and meeting rooms, and refuses everything else. The prompt contains the current date, a small calendar and the office hours. The agent retries a failed model call once.
 - **Tools** (`tools.py`). `search_free_seats`, `book_seat`, `cancel_my_booking`, `list_my_bookings`, `search_free_meeting_rooms` (by number of people and equipment), `book_meeting_room`, `cancel_meeting_room_booking` and `list_my_meeting_room_bookings`. They call the same booking services as the REST API. The current user's id is built into the tools, so the model can't book or cancel for someone else. In the chat, the cancel tools don't cancel anything: they return the booking, and the dialog asks the user to confirm.
 - **LLM provider** (`llm.py`). `LLM_PROVIDER=gemini` uses Google Gemini with `GOOGLE_API_KEY` and switches to `LLM_FALLBACK_MODELS` when the main model fails. `LLM_PROVIDER=ollama` uses a local model from `OLLAMA_BASE_URL`, without fallback models. When the provider hits a rate limit, `/ai/chat` answers `429`, and when it's not configured or fails, `503`.
-- **Voice** (`app/services/voice/`). `POST /voice/transcribe` takes an audio file (flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav or webm, up to 24 MB) and an optional `language` (`auto`, `ru`, `ro` or `en`). It transcribes the audio with Groq Whisper (`whisper-large-v3-turbo`) and extracts desk preferences from the text (near a window, quiet, two monitors, docking station, cozy). It returns the text, the language and the preferences. It doesn't book anything: the frontend sends the text on to `/ai/chat`. The audio file goes to `audio_storage/` and a row to `voice_records`. Both are deleted after 24 hours.
+- **Voice** (`app/services/voice/`). `POST /voice/transcribe` takes an audio file (flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav or webm, up to 4 MB and 60 seconds, at most 20 recordings a minute per user) and `language`: the frontend sends the language of the site (`ru`, `ro` or `en`; `auto` lets Azure choose). It transcribes the audio with Azure AI Speech fast transcription (the given locale, or candidate locales `ru-RU`, `ro-RO`, `en-US` for `auto`, and a phrase list with the room names and seat labels). Groq Whisper (`WHISPER_MODEL`) is only the reserve: it takes over when Azure fails (no key, 401/403, 429, 5xx, timeout), and when Azure is not sure of its text Whisper's text is taken only if Whisper itself is sure. Bad audio, noise or silence goes straight back as `422`. The text is then corrected: room names written as ordinary words are put back by sound ("кетчерп" becomes Ketchup, "builin rom" becomes Boiling Room, "cabină unu" becomes Cabină 1, `room_names.py`), and known Romanian mishearings are fixed ("la jam" becomes "la geam", "dou monitoare" becomes "două monitoare", `romanian.py`). It extracts desk preferences from the text (near a window, quiet, two monitors, docking station, cozy), with refusals as `false` ("не у окна", "fără stație de andocare", "no docking station"). `app/services/preferences/matching.py` turns them into the seat properties of the database (`window`, `quiet`, `dock`, `monitors`). It returns the text, the language and the preferences. It doesn't book anything: the frontend sends the text on to `/ai/chat`. The audio file goes to `audio_storage/` and a row to `voice_records`. Both are deleted after 24 hours. `POST /ai/speak` takes `{"text", "language"}` and returns MP3 of the text in the Azure voice of that language. Markdown is removed and a long text is read up to `AZURE_TTS_MAX_CHARS`, cut at a sentence end. `/ai/chat` returns the dialog `language` for it.
 - **Booking emails** (`app/services/email.py`). Booking or cancelling a desk sends a confirmation or cancellation email, both through the REST API and through the assistant (then the email says it was done with the AI assistant). Meeting room bookings don't send emails. A failed email is logged and doesn't affect the booking.
 
 To try the agent without the frontend, run `uv run python -m scripts.chat_cli` (add `--trace` to see the tool calls). `uv run python -m scripts.check_llm` checks the connection to the model.

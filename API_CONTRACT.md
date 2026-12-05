@@ -337,7 +337,7 @@ Request:
 Responses:
 - **200**
   ```json
-  {"answer": "Booked seat A3 on 2026-11-10 10:00–12:00, booking no. 15.", "session_id": "9f1c..."}
+  {"answer": "Booked seat A3 on 2026-11-10 10:00–12:00, booking no. 15.", "session_id": "9f1c...", "language": "en"}
   ```
 - **401**, **403**
 - **422** empty text, text too long, or invalid `session_id`
@@ -345,12 +345,68 @@ Responses:
 - **503** `code: "ai_unavailable"`
 
 Important:
-- The response is plain text only, with no structured data. After a booking made through the agent,
+- `language` is the language of the dialog (`ru`, `ro`, `en`): pass it to `POST /ai/speak`.
+- The answer is plain text only, with no structured data. After a booking made through the agent,
   refresh the map and the bookings list with separate requests (`/seats/availability`, `/bookings/me`).
 - Dialog history is kept in server memory: after a server restart the context is lost;
   the `session_id` stays accepted, but the agent starts without history.
 - A response can take several seconds, show a loading indicator.
-- Voice input, clarification options and the "manual input" flag are not implemented yet.
+- Clarification options and the "manual input" flag are not implemented yet.
+
+### 🔒 `POST /ai/speak`
+Reads an assistant answer aloud with Azure Speech.
+
+Request:
+```json
+{"text": "Gata! Locul 7-A03 este rezervat.", "language": "ro"}
+```
+`text`: 1–5000 characters. `language`: `ru`, `ro` or `en`, take it from the `/ai/chat` response.
+Markdown is removed; a text longer than the server limit (1000 characters by default)
+is read up to the last sentence that fits.
+
+Response **200**: `audio/mpeg` (MP3), header `Content-Language`.
+Errors: **401**, **422** `tts_empty` (nothing to read) or invalid body, **429** `tts_busy`
+(rate limit or monthly quota), **503** `tts_unavailable` (no key or Azure failed): the chat keeps working without sound.
+
+---
+
+## Voice
+
+### 🔒 `POST /voice/transcribe`
+`multipart/form-data`:
+
+| Field | Type | Description |
+|---|---|---|
+| `file` | file | recording: flac, mp3, mp4, mpeg, mpga, m4a, ogg, wav or webm, up to 4 MB and 60 seconds |
+| `language` | `ru`, `ro`, `en` or `auto` (default) | send the language of the site: speech is recognized in it. `auto` lets the server choose between the three languages |
+
+Speech is recognized by Azure Speech in the given language. Groq Whisper is only the reserve:
+- when Azure fails (no key, wrong key, 429, 5xx, timeout, network), Whisper recognizes the recording;
+- when Azure is not sure of its text, Whisper hears it again, and its text is taken only if
+  Whisper itself is sure; otherwise Azure's text stays.
+
+When Azure hears only noise or no speech, the answer is **422** `transcription_invalid`
+(ask the user to say it again); Whisper is not asked.
+
+A user may send up to 20 recordings a minute. The length is read from WAV, Ogg, FLAC and
+WebM files; for MP3 and MP4 only the size limit applies.
+
+Response **201**:
+```json
+{
+  "record_id": 12,
+  "expires_at": "2026-12-05T10:00:00Z",
+  "transcription": "Vreau un loc lângă fereastră",
+  "language": "ro",
+  "attributes": {"near_window": true},
+  "needs_clarification": []
+}
+```
+Errors: **413** `audio_too_large` (over 4 MB) or `audio_too_long` (over 60 seconds), **415** `invalid_audio`,
+**422** `audio_unprocessable` or `transcription_invalid` (no speech or an unsupported language),
+**429** `voice_rate_limited` (over 20 recordings a minute, with a `Retry-After` header) or `voice_busy`
+(speech service rate limit), **503** `voice_unavailable`.
+The endpoint books nothing: send `transcription` to `POST /ai/chat`, with `language` from this response.
 
 ---
 
@@ -422,7 +478,6 @@ to SVG elements must be agreed with the backend separately.
 
 - Seat filters by attributes and ranking (#21)
 - Check-in and booking update endpoints (a `BookingUpdate` schema exists, but no route)
-- Voice input endpoints: the transcription and voice record storage services exist, but there is no API route yet
 - Seat data and coordinates for the map (#9, #10)
 
 ## Typical flow

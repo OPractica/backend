@@ -82,6 +82,8 @@ async def test_chat_returns_answer_and_session_id(client: AsyncClient, monkeypat
     body = response.json()
     assert body["answer"] == "Здравствуйте!"
     assert body["session_id"]
+    # The dialog language tells the frontend which voice to ask /ai/speak for
+    assert body["language"] == "ru"
 
 
 async def test_chat_keeps_history_inside_one_session(client: AsyncClient, monkeypatch):
@@ -241,7 +243,7 @@ async def test_chat_passes_language_hint_to_the_graph(monkeypatch):
 
     use_fake_model(monkeypatch, ScriptedChatModel(responses=[AIMessage("ok")]))
     monkeypatch.setattr(ai_chat, "build_dialog_graph", fake_graph)
-    answer, _ = await ai_chat.run_chat(1, "Привет", language="ro")
+    answer, _, _ = await ai_chat.run_chat(1, "Привет", language="ro")
     assert answer == "ok"
     assert seen["language_hint"] == "ro"
     assert seen["text"] == "Привет"
