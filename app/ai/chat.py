@@ -6,7 +6,7 @@ from langchain_core.messages import HumanMessage
 
 from app.ai.agent import build_agent
 from app.ai.graph import build_dialog_graph
-from app.ai.language import Language
+from app.ai.language import Language, detect_language
 from app.ai.memory import load_history, save_history
 from app.ai.tools import cancel_confirmed
 
@@ -16,8 +16,8 @@ async def run_chat(
     text: str,
     session_id: str | None = None,
     language: Language | None = None,
-) -> tuple[str, str]:
-    """Передать сообщение агенту от имени пользователя. Вернуть (ответ, session_id).
+) -> tuple[str, str, Language]:
+    """Передать сообщение агенту от имени пользователя. Вернуть (ответ, session_id, язык диалога).
 
     История хранится в базе (app/ai/memory.py) и привязана к паре (user_id, session_id):
     пользователь не может подставить чужой session_id и увидеть чужой диалог.
@@ -33,4 +33,6 @@ async def run_chat(
         {"messages": messages, "text": text, "language_hint": language}
     )
     await save_history(user_id, session_id, result["messages"])
-    return result["answer"], session_id
+    # Язык диалога, который определил граф: по нему фронт выбирает голос озвучки
+    dialog_language = result.get("language") or detect_language(text, hint=language)
+    return result["answer"], session_id, dialog_language

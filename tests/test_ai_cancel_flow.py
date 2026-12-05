@@ -78,7 +78,7 @@ def cancel_call(booking_id: int, call_id: str = "call_1") -> AIMessage:
 
 
 async def say(user: User, text: str) -> str:
-    answer, _ = await ai_chat.run_chat(user.id, text, session_id="dialog")
+    answer, _, _ = await ai_chat.run_chat(user.id, text, session_id="dialog")
     return answer
 
 

@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.db import get_session
 from app.main import app
 from app.models.database import base
+from app.services.voice.rate_limit import voice_limiter
 
 # Tests use their own database on the same server: office_booking -> office_booking_test
 DATABASE_URL = make_url(settings.database_url)
@@ -67,3 +68,11 @@ async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
     ) as client:
         yield client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(autouse=True)
+def reset_voice_rate_limit():
+    # The limit of recordings per minute is counted in memory: each test starts at zero
+    voice_limiter.reset()
+    yield
+    voice_limiter.reset()

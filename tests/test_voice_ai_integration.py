@@ -41,7 +41,7 @@ async def test_voice_ai_booking_requires_confirmation(
     monkeypatch.setattr(storage, "STORAGE_DIR", tmp_path)
     monkeypatch.setattr(ai_memory, "_fallback", ai_memory._fallback.__class__())
 
-    def fake_voice_process(audio_path, language):
+    def fake_voice_process(audio_path, language, context_language=None):
         assert audio_path.is_file()
         assert language == "auto"
         return {

@@ -13,7 +13,17 @@ class Settings(BaseSettings):
     )
 
     database_url: str
-    groq_api_key: str
+    # Voice. Azure AI Speech recognizes speech and reads answers aloud; Groq
+    # Whisper is the reserve for speech recognition when Azure fails. Both keys
+    # are optional, so the app and CI start without them.
+    azure_speech_key: str = ""
+    azure_speech_region: str = "northeurope"
+    azure_tts_voice_ru: str = "ru-RU-SvetlanaNeural"
+    azure_tts_voice_ro: str = "ro-RO-AlinaNeural"
+    azure_tts_voice_en: str = "en-US-JennyNeural"
+    # Longer answers are read up to the last sentence that fits
+    azure_tts_max_chars: int = 1000
+    groq_api_key: str = ""
     whisper_model: str = "whisper-large-v3"
     google_api_key: str = ""
     llm_provider: Literal["gemini", "ollama"] = "gemini"

@@ -18,25 +18,27 @@ PREFERENCE_DICTIONARY = {
             "рабочее место у окна",
             "стол возле окна",
             "рядом с окнами",
+            "с видом из окна",
+            "где светло",
+            "где больше света",
+            "дневной свет",
+            "естественный свет",
         ],
         "ro": [
             "lângă fereastră",
             "aproape de fereastră",
             "lângă geam",
             "aproape de geam",
-            "langa fereastra",
-            "aproape de fereastra",
-            "langa geam",
             "la geam",
             "la fereastră",
             "lângă o fereastră",
-            "langa o fereastra",
             "lângă un geam",
-            "langa un geam",
             "în apropierea ferestrei",
-            "in apropierea ferestrei",
             "birou lângă fereastră",
             "loc lângă geam",
+            "cu vedere spre oraș",
+            "lumină naturală",
+            "mai multă lumină",
         ],
         "en": [
             "near the window",
@@ -55,6 +57,11 @@ PREFERENCE_DICTIONARY = {
             "workspace near the window",
             "near the windows",
             "next to the windows",
+            "with a view",
+            "natural light",
+            "daylight",
+            "window side",
+            "more light",
         ],
     },
     "quiet": {
@@ -76,27 +83,37 @@ PREFERENCE_DICTIONARY = {
             "потише",
             "тихий стол",
             "без громких разговоров",
+            "подальше от людей",
+            "подальше от всех",
+            "где поменьше людей",
+            "где мало людей",
+            "где никого нет",
+            "чтобы никто не мешал",
+            "чтобы не мешали",
+            "уединённое место",
+            "в уединении",
+            "не шумно",
+            "где не шумно",
+            "нешумное место",
         ],
         "ro": [
             "loc liniștit",
             "zonă liniștită",
-            "loc linistit",
-            "zona linistita",
             "fără zgomot",
-            "fara zgomot",
             "într-o zonă liniștită",
-            "intr-o zona linistita",
             "un loc liniștit",
-            "un loc linistit",
             "birou liniștit",
-            "birou linistit",
             "mai multă liniște",
-            "mai multa liniste",
             "departe de zgomot",
             "fără gălăgie",
-            "fara galagie",
             "unde este liniște",
-            "unde este liniste",
+            "departe de oameni",
+            "mai retras",
+            "un loc retras",
+            "loc izolat",
+            "să nu mă deranjeze nimeni",
+            "unde nu e zgomot",
+            "să mă pot concentra",
         ],
         "en": [
             "quiet place",
@@ -116,6 +133,16 @@ PREFERENCE_DICTIONARY = {
             "a quiet corner",
             "somewhere peaceful",
             "minimal noise",
+            "away from people",
+            "away from everyone",
+            "fewer people",
+            "not noisy",
+            "secluded",
+            "a private spot",
+            "where nobody bothers me",
+            "where i can focus",
+            "where i can concentrate",
+            "something quiet",
         ],
     },
     "two_monitors": {
@@ -133,22 +160,24 @@ PREFERENCE_DICTIONARY = {
             "два дисплея",
             "с двумя дисплеями",
             "2 дисплея",
+            "второй монитор",
+            "дополнительный монитор",
+            "несколько мониторов",
+            "больше одного монитора",
         ],
         "ro": [
             "două monitoare",
             "cu două monitoare",
-            "doua monitoare",
-            "cu doua monitoare",
             "două ecrane",
             "cu două ecrane",
-            "doua ecrane",
-            "cu doua ecrane",
             "2 monitoare",
             "cu 2 monitoare",
             "2 ecrane",
             "cu 2 ecrane",
             "două display-uri",
-            "doua display-uri",
+            "al doilea monitor",
+            "monitor suplimentar",
+            "mai multe monitoare",
         ],
         "en": [
             "two monitors",
@@ -164,6 +193,11 @@ PREFERENCE_DICTIONARY = {
             "a pair of monitors",
             "with dual monitors",
             "with two monitors",
+            "second monitor",
+            "extra monitor",
+            "additional monitor",
+            "multiple monitors",
+            "more than one monitor",
         ],
     },
     "docking_station": {
@@ -178,17 +212,18 @@ PREFERENCE_DICTIONARY = {
             "станция для ноутбука",
             "док для ноутбука",
             "подключение через док-станцию",
+            "подключить ноутбук",
+            "куда подключить ноутбук",
         ],
         "ro": [
             "stație de andocare",
-            "statie de andocare",
             "cu stație de andocare",
-            "cu statie de andocare",
             "docking station",
             "cu docking station",
             "dock pentru laptop",
             "stație docking",
-            "statie docking",
+            "să conectez laptopul",
+            "conectare pentru laptop",
         ],
         "en": [
             "docking station",
@@ -202,6 +237,9 @@ PREFERENCE_DICTIONARY = {
             "desk with a dock",
             "docking hub",
             "workstation with a dock",
+            "plug in my laptop",
+            "connect my laptop",
+            "hook up my laptop",
         ],
     },
 }
@@ -224,7 +262,6 @@ AMBIGUOUS_PREFERENCES = {
             "birou confortabil",
             "birou comod",
             "un loc plăcut",
-            "un loc placut",
         ],
         "en": [
             "cozy place",
@@ -233,6 +270,116 @@ AMBIGUOUS_PREFERENCES = {
             "cozy desk",
             "nice place",
             "pleasant workspace",
+        ],
+    },
+}
+
+
+# Word-form patterns complement the ready phrases above. They run on text
+# from parser.normalize(): lower case, Romanian diacritics reduced to plain
+# letters (ș -> s, ă -> a, î -> i), "ё" -> "е". So Romanian patterns are
+# written without diacritics. Stems cover case and number forms
+# ("окна", "окном", "окошка", "ferestre", "geamuri"), and short gaps allow
+# a word or two in between ("у самого большого окна", "două monitoare mari").
+PREFERENCE_PATTERNS = {
+    "near_window": {
+        "ru": [
+            (
+                r"\b(?:у|возле|около|рядом с|ближе к|поближе к|недалеко от|напротив)"
+                r"\s+(?:\w+\s+){0,2}?(?:окн|окон|окош)\w*"
+            ),
+            # A short answer to "where would you like to sit?"
+            r"^\W*(?:у\s+)?окн[оау]\W*(?:пожалуйста)?\W*$",
+        ],
+        "ro": [
+            (
+                r"\b(?:l[ai]nga|aproape de|la|in apropierea|in dreptul)"
+                r"\s+(?:\w+\s+){0,2}?(?:fereastr|ferestr|geam)\w*"
+            ),
+            r"\b(?:loc|birou|colt|masa|zon)\w*\s+(?:mai\s+)?luminos\w*",
+            r"^\W*(?:la\s+)?(?:geam|fereastr)\w*\W*(?:va rog)?\W*$",
+        ],
+        "en": [
+            r"\b(?:near|by|next to|close to|beside|at)\s+(?:\w+\s+){0,2}?windows?\b",
+            r"\bwindow\s+(?:seat|desk|spot|place|table|side|area)\b",
+            r"^\W*(?:(?:a|the)\s+)?windows?\W*(?:please)?\W*$",
+        ],
+    },
+    "quiet": {
+        "ru": [
+            r"\b(?:тих|спокойн)\w*\s+(?:\w+\s+)?(?:мест|зон|стол|угол|уголк|уголок)\w*",
+            r"\b(?:мест|зон|стол|уголок|уголк)\w*\s+(?:\w+\s+)?(?:тих|спокойн)\w*",
+            r"\bгде (?:\w+\s+)?(?:тихо|потише|спокойно|спокойнее)\b",
+            r"\bв тишине\b",
+            r"\b(?:подальше|вдали|далеко) от (?:\w+\s+)?шум\w*",
+            r"\bбез (?:\w+\s+)?шум\w*",
+            r"\b(?:тих(?:ое|ую|ая)|потише|тишин\w*)\b",
+            r"\bне\s+(?:хочу\s+)?(?:\w+\s+){0,2}?(?:шумн|громк)\w*",
+        ],
+        "ro": [
+            r"\blinist\w*",
+            r"\b(?:loc|birou|zon|colt|masa)\w*\s+(?:mai\s+)?calm\w*",
+            r"\bnu\s+(?:vreau\s+)?(?:\w+\s+){0,2}?(?:zgomotos|galagios)\w*",
+            r"\bfara (?:\w+\s+)?(?:zgomot|galagie)\w*",
+            r"\bdeparte de (?:\w+\s+)?(?:zgomot|galagie)\w*",
+        ],
+        "en": [
+            (
+                r"\b(?:quiet|quieter|calm|peaceful|silent|low[- ]noise|noise[- ]free)"
+                r"\s+(?:\w+\s+)?"
+                r"(?:place|area|desk|zone|spot|corner|workspace|seat|one|space"
+                r"|room|table|section|part|location)\b"
+            ),
+            r"\b(?:quiet|quieter|peaceful)\b",
+            r"\b(?:don't|dont|do not)\s+want\s+(?:\w+\s+){0,2}?(?:noisy|loud)\b",
+        ],
+    },
+    "two_monitors": {
+        "ru": [
+            (
+                r"\b(?:два|две|двумя|двух|2|пар(?:а|у|ой|ы))\s+(?:\w+\s+)?"
+                r"(?:монитор|экран|диспле)\w*"
+            ),
+            r"\b(?:монитор|экран|диспле)\w*\s+(?:два|две|2)\b",
+        ],
+        "ro": [
+            (
+                r"\b(?:doua|doi|2)\s+(?:\w+\s+)?"
+                r"(?:monitoar\w*|monitori|monitor|ecran\w*|display-uri|displayuri)\b"
+            ),
+        ],
+        "en": [
+            r"\b(?:two|2|dual|double)\s+(?:\w+\s+){0,2}?(?:monitors?|screens?|displays?)\b",
+        ],
+    },
+    "docking_station": {
+        "ru": [
+            r"\bдок(?:-|\s)?станци\w*",
+            r"\bдок(?:а|ом|у)?\s+для ноутбук\w*",
+        ],
+        "ro": [
+            r"\bstati\w*\s+(?:de\s+)?(?:an\s?docar\w*|docking)\b",
+            r"\bdock(?:ing)?\b",
+        ],
+        "en": [
+            r"\bdock(?:ing)?\b",
+            r"\bdoc(?:s|king)?\s+station\b",
+        ],
+    },
+}
+
+
+AMBIGUOUS_PATTERNS = {
+    "cozy": {
+        "ru": [
+            r"\b(?:уютн|комфортн|удобн)\w*\s+(?:\w+\s+)?(?:мест|стол|угол|уголк|уголок)\w*",
+        ],
+        "ro": [
+            r"\b(?:loc|birou|colt)\w*\s+(?:mai\s+)?(?:confortabil|comod|placut)\w*",
+        ],
+        "en": [
+            r"\bcozy\b",
+            r"\bcomfortable\s+(?:\w+\s+)?(?:desk|spot|place|seat)\b",
         ],
     },
 }
