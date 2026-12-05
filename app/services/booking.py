@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.database import Booking, Seat
+from app.services.holidays import non_working_reason
 
 
 class BookingError(Exception):
@@ -49,6 +50,11 @@ def validate_booking_rules(starts_at: datetime, ends_at: datetime) -> None:
 
     if start.weekday() >= 5:
         raise BookingRuleError("Офис закрыт по выходным.", "office_closed_weekend")
+
+    if non_working_reason(start.date()) == "holiday":
+        raise BookingRuleError(
+            "Офис закрыт в праздничный день.", "office_closed_holiday"
+        )
 
     opens = start.replace(
         hour=settings.office_open_hour, minute=0, second=0, microsecond=0
