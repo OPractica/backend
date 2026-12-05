@@ -19,8 +19,8 @@ from app.schemas.schemas import (
 from app.services import meeting_room
 from app.services.booking import BookingError, BookingRuleError
 from app.services.email_templates import (
-    booking_cancelled_html,
-    booking_confirmed_html,
+    meeting_room_cancelled_html,
+    meeting_room_confirmed_html,
 )
 
 router = APIRouter(prefix="/meeting", tags=["meeting rooms"])
@@ -143,9 +143,17 @@ async def book_room(
     booking = bookings[0]
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
-    subject, html = booking_confirmed_html(booking, room_alias)
-    for email in {user.email, *(a.email for a in booking.attendees)}:
-        background_tasks.add_task(_send_booking_mail, email, subject, html)
+    subject, html = meeting_room_confirmed_html(booking, room_alias, user.full_name)
+    background_tasks.add_task(_send_booking_mail, user.email, subject, html)
+    if booking.attendees:
+        inv_subject, inv_html = meeting_room_confirmed_html(
+            booking, room_alias, user.full_name, is_invite=True
+        )
+        for attendee in booking.attendees:
+            if attendee.email != user.email:
+                background_tasks.add_task(
+                    _send_booking_mail, attendee.email, inv_subject, inv_html
+                )
     return booking
 
 
@@ -186,7 +194,7 @@ async def cancel_my_room_booking(
 
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
-    subject, html = booking_cancelled_html(booking, room_alias)
+    subject, html = meeting_room_cancelled_html(booking, room_alias, user.full_name)
     for email in {user.email, *(a.email for a in booking.attendees)}:
         background_tasks.add_task(_send_booking_mail, email, subject, html)
     return booking
@@ -226,7 +234,7 @@ async def cancel_my_room_series(
     booking = bookings[0]
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
-    subject, html = booking_cancelled_html(booking, room_alias)
+    subject, html = meeting_room_cancelled_html(booking, room_alias, user.full_name)
     for email in {user.email, *(a.email for a in booking.attendees)}:
         background_tasks.add_task(_send_booking_mail, email, subject, html)
     return bookings
