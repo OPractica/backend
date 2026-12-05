@@ -1,6 +1,6 @@
 """Готовые ответы на трёх языках. Критичные факты (место, дата, номер брони) подставляет код."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from app.ai.language import Language
 
@@ -136,3 +136,25 @@ def cancel_failed(language: Language, booking_id: int) -> str:
     if language == "ro":
         return f"Rezervarea {booking_id} nu a putut fi anulată: nu există sau este deja anulată."
     return f"Booking {booking_id} could not be cancelled: it was not found or is already cancelled."
+
+
+WEEKDAY_NAMES: dict[Language, tuple[str, ...]] = {
+    "ru": ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"),
+    "ro": ("luni", "marți", "miercuri", "joi", "vineri", "sâmbătă", "duminică"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}  # fmt: skip
+
+
+def office_closed(language: Language, day: date, reason: str, next_day: date) -> str:
+    names = WEEKDAY_NAMES[language]
+    closed = f"{day.isoformat()} ({names[day.weekday()]})"
+    opened = f"{next_day.isoformat()} ({names[next_day.weekday()]})"
+    holiday = reason == "holiday"
+    if language == "ru":
+        why = "праздничный день" if holiday else "выходной"
+        return f"{closed} офис не работает: это {why}. Ближайший рабочий день после него: {opened}. На какое время забронировать?"
+    if language == "ro":
+        why = "zi de sărbătoare" if holiday else "zi de odihnă"
+        return f"Pe {closed} biroul este închis: este {why}. Următoarea zi lucrătoare: {opened}. Pentru ce oră să rezerv?"
+    why = "a public holiday" if holiday else "a weekend"
+    return f"The office is closed on {closed}: it is {why}. The next working day is {opened}. What time should I book?"

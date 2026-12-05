@@ -91,6 +91,7 @@ def _error_hint(code: str) -> str | None:
         "booking_in_past": "bookings in the past are not allowed",
         "booking_spans_days": "a booking must start and end on the same day",
         "office_closed_weekend": "the office is closed on weekends",
+        "office_closed_holiday": "the office is closed on public holidays",
         "outside_office_hours": (
             "outside office hours "
             f"({settings.office_open_hour:02d}:00-{settings.office_close_hour:02d}:00)"
