@@ -11,6 +11,7 @@ from app.ai.llm import MODEL_ERRORS, get_fallback_llms, get_llm
 from app.ai.messages import REFUSALS
 from app.ai.tools import OFFICE_TZ, make_tools
 from app.core.config import settings
+from app.services.holidays import non_working_reason
 
 WEEKDAYS_RU = (
     "понедельник",
@@ -49,6 +50,10 @@ SYSTEM_PROMPT = """\
 Сейчас {now} (часовой пояс офиса: {tz}). Рабочие часы офиса: 9:00-19:00.
 Календарь (бери даты из него, сам их не считай):
 {calendar}
+Офис НЕ работает по субботам, воскресеньям и праздникам. Нерабочие дни на ближайшие 5 недель:
+{closed_days}
+Прежде чем спрашивать время или искать, проверь дату по этому списку. Если дата в нём, сразу скажи,
+что офис не работает, и предложи ближайший рабочий день: инструменты для такой даты не вызывай.
 {language_rule}
 Результаты инструментов приходят на английском (короткие фразы и коды ошибок). Сам ответ ты всегда пишешь
 на языке пользователя своими словами: подтверждение брони, список мест, объяснение ошибки.
@@ -143,6 +148,17 @@ def build_calendar(now: datetime) -> str:
     )
 
 
+def build_closed_days(now: datetime) -> str:
+    """Даты, когда офис закрыт, чтобы модель знала это до вызова инструментов."""
+    days = (now.date() + timedelta(days=i) for i in range(36))
+    return "; ".join(
+        f"{day.isoformat()} {WEEKDAYS_RU[day.weekday()]}"
+        + (" (праздник)" if non_working_reason(day) == "holiday" else "")
+        for day in days
+        if non_working_reason(day)
+    )
+
+
 def build_language_rule(language: Language | None) -> str:
     if language is None:
         return (
@@ -175,6 +191,7 @@ def build_system_prompt(
         now=now.strftime("%Y-%m-%d %H:%M, %A"),
         tz=settings.office_timezone,
         calendar=build_calendar(now),
+        closed_days=build_closed_days(now),
         refusal_ru=REFUSALS["ru"],
         refusal_ro=REFUSALS["ro"],
         refusal_en=REFUSALS["en"],

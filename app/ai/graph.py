@@ -3,17 +3,20 @@
 START -> detect_language -> развилка:
   - ждали «да/нет» и получили «да»  -> cancel  -> END (отмену выполняет код)
   - ждали «да/нет» и получили «нет» -> keep    -> END
+  - назван только нерабочий день     -> closed  -> END (отвечает код)
   - всё остальное                   -> agent -> confirm -> END
-Язык, подтверждения и отмену определяет код, модель понимает просьбу человека.
+Язык, подтверждения, отмену и нерабочие дни определяет код, модель понимает просьбу человека.
 """
 
 from collections.abc import Awaitable, Callable
+from datetime import date, datetime
 from typing import Any, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.ai.confirmation import cancel_requests_for, confirmations_for
+from app.ai.dates import closed_day
 from app.ai.language import Language, dialog_language
 from app.ai.messages import (
     AFTER_CANCEL,
@@ -21,6 +24,7 @@ from app.ai.messages import (
     KEPT,
     booking_cancelled,
     cancel_failed,
+    office_closed,
     room_cancelled,
 )
 from app.ai.pending import (
@@ -29,6 +33,8 @@ from app.ai.pending import (
     pending_from_history,
     read_reply,
 )
+from app.ai.tools import OFFICE_TZ
+from app.services.holidays import next_working_day, non_working_reason
 
 # Выполняет подтверждённые отмены и возвращает успех по каждой
 Canceller = Callable[[list[PendingCancel]], Awaitable[list[bool]]]
@@ -53,14 +59,20 @@ def detect_language_node(state: DialogState) -> DialogState:
     return {"language": dialog_language(user_texts, hint=state.get("language_hint"))}
 
 
-def route_reply(state: DialogState) -> Literal["cancel", "keep", "agent"]:
-    """Развилка: это ответ на вопрос об отмене или обычное сообщение."""
+def office_today() -> date:
+    return datetime.now(OFFICE_TZ).date()
+
+
+def route_reply(state: DialogState) -> Literal["cancel", "keep", "closed", "agent"]:
+    """Развилка: ответ на вопрос об отмене, нерабочий день или обычное сообщение."""
     if pending_from_history(state["messages"]):
         reply = read_reply(state["messages"][-1].text)
         if reply == "yes":
             return "cancel"
         if reply == "no":
             return "keep"
+    if closed_day(state["messages"][-1].text, office_today()):
+        return "closed"
     return "agent"
 
 
@@ -86,6 +98,17 @@ def make_cancel_node(cancel: Canceller):
 
 def keep_node(state: DialogState) -> DialogState:
     return _reply(state, KEPT[state["language"]])
+
+
+def closed_node(state: DialogState) -> DialogState:
+    """Офис в этот день не работает: сразу говорим об этом, модель не нужна."""
+    day = closed_day(state["messages"][-1].text, office_today())
+    return _reply(
+        state,
+        office_closed(
+            state["language"], day, non_working_reason(day), next_working_day(day)
+        ),
+    )
 
 
 def make_agent_node(agent_for: Callable[[Language], Any]):
@@ -126,12 +149,14 @@ def build_dialog_graph(agent_for: Callable[[Language], Any], cancel: Canceller):
     builder.add_node("detect_language", detect_language_node)
     builder.add_node("cancel", make_cancel_node(cancel))
     builder.add_node("keep", keep_node)
+    builder.add_node("closed", closed_node)
     builder.add_node("agent", make_agent_node(agent_for))
     builder.add_node("confirm", confirm_node)
     builder.add_edge(START, "detect_language")
     builder.add_conditional_edges("detect_language", route_reply)
     builder.add_edge("cancel", END)
     builder.add_edge("keep", END)
+    builder.add_edge("closed", END)
     builder.add_edge("agent", "confirm")
     builder.add_edge("confirm", END)
     return builder.compile()
