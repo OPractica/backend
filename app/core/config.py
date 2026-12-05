@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173"]
     cors_origin_regex: str = ""
+    frontend_url: str = "https://opractica-office-booking.vercel.app"
 
     smtp_host: str = "localhost"
     smtp_port: int = 1025

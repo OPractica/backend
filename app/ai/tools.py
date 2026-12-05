@@ -23,6 +23,8 @@ from app.services.email import get_email_sender
 from app.services.email_templates import (
     booking_cancelled_html,
     booking_confirmed_html,
+    meeting_room_cancelled_html,
+    meeting_room_confirmed_html,
 )
 from app.services.meeting_room import (
     cancel_room_booking,
@@ -123,6 +125,22 @@ async def _send_ai_mail(session, user_id: int, subject: str, html: str) -> None:
                 .replace(
                     "Rezervarea dvs. a fost anulată.",
                     "Rezervarea dvs. a fost anulată prin asistentul AI.",
+                )
+                .replace(
+                    "Your meeting room has been successfully booked.",
+                    "Your meeting room has been booked with AI assistant.",
+                )
+                .replace(
+                    "Sala de ședințe a fost rezervată cu succes.",
+                    "Sala de ședințe a fost rezervată prin asistentul AI.",
+                )
+                .replace(
+                    "The meeting room booking has been cancelled.",
+                    "The meeting room booking has been cancelled with AI assistant.",
+                )
+                .replace(
+                    "Rezervarea sălii de ședințe a fost anulată.",
+                    "Rezervarea sălii de ședințe a fost anulată prin asistentul AI.",
                 )
             )
 
@@ -318,7 +336,11 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
                     session, user_id, found.id, starts_at, ends_at
                 )
                 await session.commit()
-                subject, html = booking_confirmed_html(booking, found.alias)
+                user = await session.get(User, user_id)
+                organizer_name = user.full_name if user else "-"
+                subject, html = meeting_room_confirmed_html(
+                    booking, found.alias, organizer_name
+                )
                 await _send_ai_mail(session, user_id, subject, html)
 
                 return (
@@ -351,7 +373,11 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
                 await session.commit()
                 room = await session.get(MeetingRoom, booking.room_id)
                 room_alias = room.alias if room else f"#{booking.room_id}"
-                subject, html = booking_cancelled_html(booking, room_alias)
+                user = await session.get(User, user_id)
+                organizer_name = user.full_name if user else "-"
+                subject, html = meeting_room_cancelled_html(
+                    booking, room_alias, organizer_name
+                )
                 await _send_ai_mail(session, user_id, subject, html)
                 return f"meeting room booking {booking.id} cancelled"
         except BookingError as error:
