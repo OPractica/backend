@@ -1,5 +1,6 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from pydantic.alias_generators import to_camel
@@ -123,6 +124,9 @@ class MeetingRoomBookingCreate(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     agenda: str | None = Field(default=None, max_length=5000)
     attendee_ids: list[int] = Field(default_factory=list, max_length=100)
+    # "daily" skips weekends. repeat_until is the last day, in office time
+    recurrence: Literal["none", "daily", "weekly", "biweekly"] = "none"
+    repeat_until: date | None = None
 
 
 class MeetingAttendee(BaseModel):
@@ -143,5 +147,7 @@ class MeetingRoomBookingResponse(BaseModel):
     subject: str
     agenda: str | None
     attendees: list[MeetingAttendee]
+    series_id: UUID | None
+    recurrence: str
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)

@@ -314,7 +314,7 @@ def make_tools(user_id: int, confirm_cancel: bool = False) -> list[BaseTool]:
             starts_at, ends_at = _parse_interval(start, end)
             async with SessionLocal() as session:
                 found = await get_room_by_alias(session, room, MEETING_ROOMS_OFFICE_ID)
-                booking = await create_room_booking(
+                [booking] = await create_room_booking(
                     session, user_id, found.id, starts_at, ends_at
                 )
                 await session.commit()

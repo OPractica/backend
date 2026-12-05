@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.database import MeetingRoom, MeetingRoomBooking, User
-from app.services.meeting_room import auto_cancel_room_checkin
+from app.services.meeting_room import auto_cancel_room_checkin, series_starts
 
 pytestmark = pytest.mark.anyio
 
@@ -543,3 +543,164 @@ async def test_auto_cancel_frees_room_without_check_in(session: AsyncSession):
     await session.refresh(attended)
     assert forgotten.status == "cancelled"
     assert attended.status == "confirmed"
+
+
+def series_body(**fields) -> dict:
+    return {
+        "room_id": 10301,
+        "starts_at": PARAMS["fromDate"],
+        "ends_at": PARAMS["toDate"],
+        "subject": "Weekly sync",
+        **fields,
+    }
+
+
+async def test_weekly_series_books_every_week(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json=series_body(recurrence="weekly", repeat_until="2030-01-29"),
+    )
+
+    assert response.status_code == 201
+    first = response.json()
+    assert first["recurrence"] == "weekly"
+    assert first["series_id"] is not None
+    mine = (await client.get(f"{BOOKINGS_URL}/me", headers=headers)).json()
+    assert [b["starts_at"][:10] for b in mine] == [
+        "2030-01-15",
+        "2030-01-22",
+        "2030-01-29",
+    ]
+    assert {b["series_id"] for b in mine} == {first["series_id"]}
+
+
+async def test_daily_series_skips_weekends(client: AsyncClient, session: AsyncSession):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+
+    # 2030-01-18 is a Friday
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json=series_body(
+            starts_at="2030-01-18T09:00:00Z",
+            ends_at="2030-01-18T09:30:00Z",
+            recurrence="daily",
+            repeat_until="2030-01-22",
+        ),
+    )
+
+    assert response.status_code == 201
+    mine = (await client.get(f"{BOOKINGS_URL}/me", headers=headers)).json()
+    assert [b["starts_at"][:10] for b in mine] == [
+        "2030-01-18",
+        "2030-01-21",
+        "2030-01-22",
+    ]
+
+
+async def test_series_with_a_busy_day_books_nothing(
+    client: AsyncClient, session: AsyncSession
+):
+    chili = await add_room(session, 10301, "Chili")
+    await add_room_booking(
+        session,
+        chili,
+        datetime(2030, 1, 22, 9, tzinfo=UTC),
+        datetime(2030, 1, 22, 9, 30, tzinfo=UTC),
+    )
+    headers = await auth_headers(client)
+
+    response = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json=series_body(recurrence="weekly", repeat_until="2030-01-29"),
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "room_already_booked"
+    assert "22.01" in response.json()["detail"]
+    assert (await client.get(f"{BOOKINGS_URL}/me", headers=headers)).json() == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "code"),
+    [
+        ({"recurrence": "weekly"}, "repeat_until_required"),
+        (
+            {"recurrence": "weekly", "repeat_until": "2030-01-14"},
+            "invalid_repeat_until",
+        ),
+        ({"recurrence": "weekly", "repeat_until": "2031-01-15"}, "series_too_long"),
+    ],
+)
+async def test_invalid_series_returns_422(
+    client: AsyncClient, session: AsyncSession, fields: dict, code: str
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+
+    response = await client.post(
+        BOOKINGS_URL, headers=headers, json=series_body(**fields)
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == code
+
+
+async def test_cancel_series_cancels_every_meeting(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    headers = await auth_headers(client)
+    created = await client.post(
+        BOOKINGS_URL,
+        headers=headers,
+        json=series_body(recurrence="weekly", repeat_until="2030-01-29"),
+    )
+    series_id = created.json()["series_id"]
+
+    response = await client.patch(
+        f"{BOOKINGS_URL}/series/{series_id}/cancel", headers=headers
+    )
+
+    assert response.status_code == 200
+    assert [b["status"] for b in response.json()] == ["cancelled"] * 3
+    assert (await client.get(f"{BOOKINGS_URL}/me", headers=headers)).json() == []
+
+
+async def test_cancel_someone_elses_series_returns_404(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10301, "Chili")
+    owner = await auth_headers(client)
+    created = await client.post(
+        BOOKINGS_URL,
+        headers=owner,
+        json=series_body(recurrence="weekly", repeat_until="2030-01-29"),
+    )
+    stranger = await auth_headers(client)
+
+    response = await client.patch(
+        f"{BOOKINGS_URL}/series/{created.json()['series_id']}/cancel",
+        headers=stranger,
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "series_not_found"
+
+
+def test_series_keeps_office_time_across_dst():
+    # Chisinau moves to summer time on 2030-03-31: 09:00 office time is 07:00Z
+    # before it and 06:00Z after it
+    starts = series_starts(
+        datetime(2030, 3, 26, 7, tzinfo=UTC), "weekly", date(2030, 4, 2)
+    )
+
+    assert [start.astimezone(UTC).hour for start in starts] == [7, 6]

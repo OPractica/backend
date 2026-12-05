@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     booking_min_minutes: int = 15
 
     checkin_minutes: int = 10
+    meeting_series_max_days: int = 90
     booking_retention_days: int = 30
 
     @field_validator("cors_origins", mode="before")

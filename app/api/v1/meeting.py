@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Query, status
 
@@ -93,7 +94,11 @@ async def read_busy_rooms(
     summary="Book a meeting room",
     description=(
         "The same office-hours rules as for seat bookings apply. `attendee_ids` are "
-        "ids of users who get the confirmation and cancellation emails too."
+        "ids of users who get the confirmation and cancellation emails too.\n\n"
+        "With `recurrence` (`daily` on weekdays, `weekly`, `biweekly`) and "
+        "`repeat_until` the meeting is booked for every day of the series. A series "
+        "is all or nothing: if the room is taken on one of the days, nothing is "
+        "booked. The answer is the first meeting, the others share its `series_id`."
     ),
     responses={
         422: error_response(
@@ -116,7 +121,7 @@ async def book_room(
     background_tasks: BackgroundTasks,
 ):
     try:
-        booking = await meeting_room.create_room_booking(
+        bookings = await meeting_room.create_room_booking(
             session,
             user.id,
             booking_in.room_id,
@@ -125,6 +130,8 @@ async def book_room(
             booking_in.subject,
             booking_in.agenda,
             booking_in.attendee_ids,
+            booking_in.recurrence,
+            booking_in.repeat_until,
         )
         await session.commit()
     except BookingRuleError as err:
@@ -132,6 +139,8 @@ async def book_room(
     except BookingError as err:
         raise APIError(409, str(err), err.code) from None
 
+    # One email for a whole series, about its first meeting
+    booking = bookings[0]
     room = await session.get(MeetingRoom, booking.room_id)
     room_alias = room.alias if room else f"#{booking.room_id}"
     subject, html = booking_confirmed_html(booking, room_alias)
@@ -181,6 +190,46 @@ async def cancel_my_room_booking(
     for email in {user.email, *(a.email for a in booking.attendees)}:
         background_tasks.add_task(_send_booking_mail, email, subject, html)
     return booking
+
+
+@router.patch(
+    "/bookings/series/{series_id}/cancel",
+    response_model=list[MeetingRoomBookingResponse],
+    summary="Cancel my recurring meeting",
+    description=(
+        "Cancels every meeting of the series that has not ended yet. Meetings in "
+        "the past stay as they are. To cancel one meeting of a series, use "
+        "`/bookings/{booking_id}/cancel`."
+    ),
+    responses={
+        404: error_response(
+            "The series does not exist, is someone else's or has no meetings left",
+            "Серия встреч 5f0c1c1e-8f7a-4b0e-9d0b-2a7c3a6f9e11 не найдена.",
+            "series_not_found",
+        ),
+        **AUTH_RESPONSES,
+    },
+)
+async def cancel_my_room_series(
+    series_id: UUID,
+    session: SessionDep,
+    user: CurrentUser,
+    background_tasks: BackgroundTasks,
+):
+    try:
+        bookings = await meeting_room.cancel_room_series(session, user.id, series_id)
+        await session.commit()
+    except BookingError as err:
+        raise APIError(404, str(err), err.code) from None
+
+    # One email for the series, about its next meeting
+    booking = bookings[0]
+    room = await session.get(MeetingRoom, booking.room_id)
+    room_alias = room.alias if room else f"#{booking.room_id}"
+    subject, html = booking_cancelled_html(booking, room_alias)
+    for email in {user.email, *(a.email for a in booking.attendees)}:
+        background_tasks.add_task(_send_booking_mail, email, subject, html)
+    return bookings
 
 
 @router.post(

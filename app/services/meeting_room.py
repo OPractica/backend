@@ -1,5 +1,6 @@
 import unicodedata
-from datetime import UTC, datetime, timedelta
+import uuid
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, select
@@ -61,6 +62,48 @@ async def get_room_by_alias(
     return rooms[0]
 
 
+RECURRENCE_STEPS = {"daily": 1, "weekly": 7, "biweekly": 14}
+
+
+def series_starts(
+    starts_at: datetime, recurrence: str, repeat_until: date | None
+) -> list[datetime]:
+    """Start times of every meeting in a series, the first one included.
+
+    The meetings keep the office wall-clock time, also across a DST change.
+    A daily series skips weekends, when the office is closed.
+    """
+    if recurrence == "none":
+        return [starts_at]
+    if repeat_until is None:
+        raise BookingRuleError(
+            "Укажите, до какой даты повторять встречу.", "repeat_until_required"
+        )
+
+    office_tz = ZoneInfo(settings.office_timezone)
+    first = starts_at.astimezone(office_tz)
+    if repeat_until < first.date():
+        raise BookingRuleError(
+            "Дата окончания повтора раньше первой встречи.", "invalid_repeat_until"
+        )
+    if repeat_until > first.date() + timedelta(days=settings.meeting_series_max_days):
+        raise BookingRuleError(
+            f"Встречу можно повторять не дольше {settings.meeting_series_max_days} дней.",
+            "series_too_long",
+        )
+
+    step = timedelta(days=RECURRENCE_STEPS[recurrence])
+    starts = []
+    day = first.date()
+    while day <= repeat_until:
+        if recurrence != "daily" or day.weekday() < 5:
+            starts.append(
+                datetime.combine(day, first.timetz().replace(tzinfo=None), office_tz)
+            )
+        day += step
+    return starts
+
+
 async def create_room_booking(
     session: AsyncSession,
     user_id: int,
@@ -70,8 +113,18 @@ async def create_room_booking(
     subject: str = "",
     agenda: str | None = None,
     attendee_ids: list[int] | None = None,
-) -> MeetingRoomBooking:
-    validate_booking_rules(starts_at, ends_at)
+    recurrence: str = "none",
+    repeat_until: date | None = None,
+) -> list[MeetingRoomBooking]:
+    """Book a room once or as a series. Returns the bookings, the first one first.
+
+    A series is all or nothing: if one meeting breaks a rule or the room is taken
+    for it, nothing is booked.
+    """
+    duration = ends_at - starts_at
+    starts = series_starts(starts_at, recurrence, repeat_until)
+    for start in starts:
+        validate_booking_rules(start, start + duration)
 
     room = await session.get(MeetingRoom, room_id)
     if room is None or not room.is_active:
@@ -92,27 +145,63 @@ async def create_room_booking(
                 "Некоторые участники не найдены.", "attendee_not_found"
             )
 
-    booking = MeetingRoomBooking(
-        user_id=user_id,
-        room_id=room_id,
-        starts_at=starts_at,
-        ends_at=ends_at,
-        subject=subject,
-        agenda=agenda,
-        attendees=attendees,
-    )
+    if len(starts) > 1:
+        busy = await _busy_starts(session, room_id, starts, duration)
+        if busy:
+            office_tz = ZoneInfo(settings.office_timezone)
+            days = ", ".join(f"{start.astimezone(office_tz):%d.%m}" for start in busy)
+            raise BookingError(
+                f"Переговорка {room.alias} уже занята в эти дни: {days}.",
+                "room_already_booked",
+            )
+
+    series_id = uuid.uuid4() if len(starts) > 1 else None
+    bookings = [
+        MeetingRoomBooking(
+            user_id=user_id,
+            room_id=room_id,
+            starts_at=start,
+            ends_at=start + duration,
+            subject=subject,
+            agenda=agenda,
+            attendees=list(attendees),
+            series_id=series_id,
+            recurrence=recurrence if series_id else "none",
+        )
+        for start in starts
+    ]
     try:
         # The database constraint rejects an overlapping booking, even a parallel
         # one. The savepoint keeps the session usable after that
         async with session.begin_nested():
-            session.add(booking)
+            session.add_all(bookings)
     except IntegrityError as err:
         if "excl_meeting_room_bookings_no_overlap" not in str(err.orig):
             raise
         raise BookingError(
             f"Переговорка {room.alias} уже занята на это время.", "room_already_booked"
         ) from None
-    return booking
+    return bookings
+
+
+async def _busy_starts(
+    session: AsyncSession, room_id: int, starts: list[datetime], duration: timedelta
+) -> list[datetime]:
+    """Starts of the series meetings for which the room is already booked."""
+    result = await session.scalars(
+        select(MeetingRoomBooking).where(
+            MeetingRoomBooking.room_id == room_id,
+            MeetingRoomBooking.status == "confirmed",
+            MeetingRoomBooking.starts_at < starts[-1] + duration,
+            MeetingRoomBooking.ends_at > starts[0],
+        )
+    )
+    taken = list(result)
+    return [
+        start
+        for start in starts
+        if any(b.starts_at < start + duration and b.ends_at > start for b in taken)
+    ]
 
 
 async def get_cancellable_room_booking(
@@ -137,6 +226,30 @@ async def cancel_room_booking(
     booking.status = "cancelled"
     await session.flush()
     return booking
+
+
+async def cancel_room_series(
+    session: AsyncSession, user_id: int, series_id: uuid.UUID
+) -> list[MeetingRoomBooking]:
+    """Cancel the meetings of the user's series that have not ended yet."""
+    result = await session.scalars(
+        select(MeetingRoomBooking)
+        .where(
+            MeetingRoomBooking.series_id == series_id,
+            MeetingRoomBooking.user_id == user_id,
+            MeetingRoomBooking.status == "confirmed",
+            MeetingRoomBooking.ends_at > datetime.now(UTC),
+        )
+        .order_by(MeetingRoomBooking.starts_at)
+    )
+    bookings = list(result)
+    # Same answer for someone else's series, a missing one and a finished one
+    if not bookings:
+        raise BookingError(f"Серия встреч {series_id} не найдена.", "series_not_found")
+    for booking in bookings:
+        booking.status = "cancelled"
+    await session.flush()
+    return bookings
 
 
 async def check_in_room_booking(
