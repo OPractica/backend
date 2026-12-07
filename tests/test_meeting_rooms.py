@@ -314,6 +314,41 @@ async def test_book_room_saves_subject_agenda_and_attendees(
     assert mine.json()[0]["attendees"][0]["id"] == attendee.id
 
 
+async def test_invited_attendee_sees_the_meeting_in_their_list(
+    client: AsyncClient, session: AsyncSession
+):
+    await add_room(session, 10302, "Ketchup")
+    organizer = await auth_headers(client)
+    attendee = await auth_headers(client)
+    outsider = await auth_headers(client)
+    me = await client.get("/api/v1/auth/me", headers=attendee)
+    booked = await client.post(
+        BOOKINGS_URL,
+        headers=organizer,
+        json={
+            "room_id": 10302,
+            "starts_at": PARAMS["fromDate"],
+            "ends_at": PARAMS["toDate"],
+            "subject": "Demo",
+            "attendee_ids": [me.json()["id"]],
+        },
+    )
+    assert booked.status_code == 201
+
+    invited = (await client.get(f"{BOOKINGS_URL}/me", headers=attendee)).json()
+    assert [b["id"] for b in invited] == [booked.json()["id"]]
+    assert invited[0]["organizer"]["full_name"] == "Tester"
+    own = (await client.get(f"{BOOKINGS_URL}/me", headers=organizer)).json()
+    assert own[0]["organizer"]["id"] == booked.json()["user_id"]
+    assert (await client.get(f"{BOOKINGS_URL}/me", headers=outsider)).json() == []
+
+    # Only the organizer can cancel
+    cancel = await client.patch(
+        f"{BOOKINGS_URL}/{booked.json()['id']}/cancel", headers=attendee
+    )
+    assert cancel.status_code == 404
+
+
 async def test_book_room_with_unknown_attendee_returns_422(
     client: AsyncClient, session: AsyncSession
 ):

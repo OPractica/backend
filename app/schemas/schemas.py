@@ -166,3 +166,9 @@ class MeetingRoomBookingResponse(BaseModel):
     recurrence: str
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
+
+
+class MyMeetingRoomBooking(MeetingRoomBookingResponse):
+    """A meeting in the user's list: their own or one they are invited to."""
+
+    organizer: MeetingAttendee
