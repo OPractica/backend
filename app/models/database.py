@@ -145,6 +145,8 @@ class MeetingRoomBooking(Base):
     attendees: Mapped[list[User]] = relationship(
         secondary=meeting_room_booking_attendees, lazy="selectin"
     )
+    # Loaded only where it is asked for, like the list of the user's meetings
+    organizer: Mapped[User] = relationship(foreign_keys=[user_id], lazy="raise")
 
     __table_args__ = (
         CheckConstraint(

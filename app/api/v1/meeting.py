@@ -15,6 +15,7 @@ from app.schemas.schemas import (
     MeetingRoomBookingCreate,
     MeetingRoomBookingResponse,
     MeetingRoomWithStatus,
+    MyMeetingRoomBooking,
 )
 from app.services import meeting_room
 from app.services.booking import BookingError, BookingRuleError
@@ -159,12 +160,19 @@ async def book_room(
 
 @router.get(
     "/bookings/me",
-    response_model=list[MeetingRoomBookingResponse],
+    response_model=list[MyMeetingRoomBooking],
     summary="My meeting room bookings",
+    description=(
+        "Meetings the user booked and meetings they are invited to. Compare "
+        "`organizer` with the current user: only the organizer can cancel "
+        "or check in."
+    ),
     responses=AUTH_RESPONSES,
 )
 async def read_my_room_bookings(session: SessionDep, user: CurrentUser):
-    return await meeting_room.list_user_room_bookings(session, user.id)
+    return await meeting_room.list_user_room_bookings(
+        session, user.id, include_invited=True
+    )
 
 
 @router.patch(

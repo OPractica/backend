@@ -3,12 +3,18 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, exists, select
+from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.models.database import MeetingRoom, MeetingRoomBooking, User
+from app.models.database import (
+    MeetingRoom,
+    MeetingRoomBooking,
+    User,
+    meeting_room_booking_attendees,
+)
 from app.services.booking import (
     BookingError,
     BookingRuleError,
@@ -339,16 +345,29 @@ async def cleanup_cancelled_room_bookings(
 
 
 async def list_user_room_bookings(
-    session: AsyncSession, user_id: int
+    session: AsyncSession, user_id: int, include_invited: bool = False
 ) -> list[MeetingRoomBooking]:
-    # Like seat bookings: only confirmed ones that have not ended yet
-    result = await session.scalars(
+    """Confirmed bookings that have not ended yet, like seat bookings.
+
+    include_invited adds the meetings where the user is an attendee, with their organizer.
+    """
+    mine = MeetingRoomBooking.user_id == user_id
+    if include_invited:
+        invited = exists().where(
+            meeting_room_booking_attendees.c.booking_id == MeetingRoomBooking.id,
+            meeting_room_booking_attendees.c.user_id == user_id,
+        )
+        mine = or_(mine, invited)
+    stmt = (
         select(MeetingRoomBooking)
         .where(
-            MeetingRoomBooking.user_id == user_id,
+            mine,
             MeetingRoomBooking.status == "confirmed",
             MeetingRoomBooking.ends_at > datetime.now(UTC),
         )
         .order_by(MeetingRoomBooking.starts_at)
     )
+    if include_invited:
+        stmt = stmt.options(selectinload(MeetingRoomBooking.organizer))
+    result = await session.scalars(stmt)
     return list(result)

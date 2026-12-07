@@ -303,8 +303,10 @@ Request:
 - **401**, **403**
 
 ### 🔒 `GET /meeting/bookings/me`
-My confirmed meeting room bookings that have not ended yet, ordered by `starts_at` ascending.
-- **200** `MeetingRoomBooking[]`
+Confirmed meeting room bookings that have not ended yet, ordered by `starts_at` ascending:
+the ones the user booked and the ones they are invited to as an attendee.
+- **200** `MeetingRoomBooking[]`, each with `organizer` (`{id, email, full_name}`). When the organizer
+  is someone else, the user is invited: only the organizer can cancel the meeting or check in
 - **401**, **403**
 
 ### 🔒 `PATCH /meeting/bookings/{booking_id}/cancel`
